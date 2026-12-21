@@ -28,6 +28,9 @@ export default function ClientDetail() {
   const [confirm, setConfirm] = useState(null);
   const [confirmRevert, setConfirmRevert] = useState(null);
   const [confirmPublish, setConfirmPublish] = useState(null);
+  // Opt-in client notification for quick-publish, matching the editor's
+  // publish dialog. Reset each time the dialog opens — silent by default.
+  const [notifyPublish, setNotifyPublish] = useState(false);
   const [confirmRequest, setConfirmRequest] = useState(null);
   const [objectives, setObjectives] = useState([]);
   const [savingObjectives, setSavingObjectives] = useState(false);
@@ -71,7 +74,7 @@ export default function ClientDetail() {
 
   useEffect(() => { load(); }, [load]);
 
-  const publish = async (rep) => { try { await put('/api/reports', { id: rep.id, action: 'publish' }); push('Report published — client notified', 'success'); load(); } catch (e) { push(e.message, 'error'); } };
+  const publish = async (rep) => { try { await put('/api/reports', { id: rep.id, action: 'publish', notify: notifyPublish }); push(notifyPublish ? 'Report published — client notified' : 'Report published', 'success'); load(); } catch (e) { push(e.message, 'error'); } };
   const revert = async (rep) => { try { await put('/api/reports', { id: rep.id, action: 'revert-to-draft' }); push('Reverted to draft', 'success'); load(); } catch (e) { push(e.message, 'error'); } };
   const remove = async (rep) => { try { await del('/api/reports', { id: rep.id }); push('Report deleted permanently', 'success'); load(); } catch (e) { push(e.message, 'error'); } };
   const requestDelete = async (rep) => { try { await del('/api/reports', { id: rep.id }); push('Deletion requested — super admin will review', 'success'); load(); } catch (e) { push(e.message, 'error'); } };
@@ -122,7 +125,7 @@ export default function ClientDetail() {
     { key: 'edit', label: 'Edit', render: (r) => (
       <div className='flex gap-1 justify-end'>
         {!r.delete_requested && <button onClick={() => nav(`/app/clients/${client.slug}/reports/${r.id}/edit`)} className='inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700' title={r.status === 'draft' ? 'Edit draft' : 'Revise'}><Pencil className='w-3.5 h-3.5' /> {r.status === 'draft' ? 'Edit' : 'Revise'}</button>}
-        {r.status === 'draft' && <button onClick={() => setConfirmPublish(r)} className='inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-900/20' title='Publish and notify client'><Send className='w-3.5 h-3.5' /></button>}
+        {r.status === 'draft' && <button onClick={() => { setNotifyPublish(false); setConfirmPublish(r); }} className='inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-900/20' title='Publish and notify client'><Send className='w-3.5 h-3.5' /></button>}
         {r.status === 'published' && !r.delete_requested && <button onClick={() => setConfirmRevert(r)} className='p-1.5 rounded-lg text-slate-400 hover:bg-amber-50 dark:hover:bg-amber-900/20 hover:text-amber-600' title='Unpublish report'><Undo2 className='w-3.5 h-3.5' /></button>}
         {/* Super admin: delete any report. Team admin: request deletion (strikethrough). */}
         {profile?.role === 'super_admin' && <button onClick={() => setConfirm(r)} className='p-1.5 rounded-lg text-slate-400 hover:bg-rose-50 dark:hover:bg-rose-900/20 hover:text-rose-600' title='Delete report'><Trash2 className='w-3.5 h-3.5' /></button>}
@@ -237,9 +240,14 @@ export default function ClientDetail() {
         confirmText='Unpublish' danger
         onConfirm={() => { revert(confirmRevert); setConfirmRevert(null); }} />
       <ConfirmDialog open={!!confirmPublish} onClose={() => setConfirmPublish(null)} title='Publish this report?'
-        message={`The ${confirmPublish?.period_label} report will go live on the client dashboard and the client will be notified. Open it first to check the numbers — this publishes the saved draft exactly as it is.`}
-        confirmText='Publish & notify'
-        onConfirm={() => { publish(confirmPublish); setConfirmPublish(null); }} />
+        message={`The ${confirmPublish?.period_label} report will go live on the client dashboard${notifyPublish ? ' and the client will be notified' : ' — the client will NOT be notified and will see it next time they visit'}. Open it first to check the numbers — this publishes the saved draft exactly as it is.`}
+        confirmText='Publish'
+        onConfirm={() => { publish(confirmPublish); setConfirmPublish(null); }}>
+        <label className='mt-3 flex items-center gap-2 text-sm text-slate-700 dark:text-slate-300 cursor-pointer'>
+          <input type='checkbox' checked={notifyPublish} onChange={(e) => setNotifyPublish(e.target.checked)} className='w-4 h-4 rounded accent-emerald-600' />
+          Notify the client (in-app notification + email)
+        </label>
+      </ConfirmDialog>
       <ConfirmDialog open={!!confirmRequest} onClose={() => setConfirmRequest(null)} title='Request deletion?'
         message={`Flag the ${confirmRequest?.period_label} report for a super admin to review? Editing is blocked while the request is pending, and a super admin can dismiss it if they disagree.`}
         confirmText='Request deletion' danger

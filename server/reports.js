@@ -198,7 +198,7 @@ export default withHandler('reports', async (req, res) => {
   }
 
   if (req.method === 'PUT') {
-    const { id, action, note, ...fields } = req.body || {};
+    const { id, action, note, notify, ...fields } = req.body || {};
     if (!id || !action) return res.status(400).json({ error: 'id and action required' });
     const report = await loadReport(id);
     if (!report) return res.status(404).json({ error: 'Not found' });
@@ -252,8 +252,12 @@ export default withHandler('reports', async (req, res) => {
       // notifications row is itself a fallback, so a failure there must not
       // discard the snapshot or report the publish as failed when it succeeded.
       await snapshotRevision(id, data.version, data, profile.id, note || 'Initial publish');
-      await safeNotifyPublish(data, false);
-      await audit(profile, 'report.publish', 'report', id, { service: data.service, period_label: data.period_label });
+      // Notification is opt-out: the editor sends notify:false when the admin
+      // leaves the "Notify the client" box unchecked. An absent flag notifies,
+      // so older API callers keep the previous behaviour. The snapshot above is
+      // independent of the notification either way.
+      if (notify !== false) await safeNotifyPublish(data, false);
+      await audit(profile, 'report.publish', 'report', id, { service: data.service, period_label: data.period_label, notify: notify !== false });
       return res.status(200).json(data);
     }
 
@@ -270,8 +274,9 @@ export default withHandler('reports', async (req, res) => {
       const { data, error } = await supabase.from('reports').update({ ...patch, version: nextVersion, published_at: now, updated_at: now }).eq('id', id).select().single();
       if (error) throw error;
       await snapshotRevision(id, report.version, report, profile.id, note || 'Correction');
-      await safeNotifyPublish(data, true);
-      await audit(profile, 'report.revise', 'report', id, { version: nextVersion, note });
+      // Same opt-out as publish — see the note there.
+      if (notify !== false) await safeNotifyPublish(data, true);
+      await audit(profile, 'report.revise', 'report', id, { version: nextVersion, note, notify: notify !== false });
       return res.status(200).json(data);
     }
 

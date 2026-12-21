@@ -105,9 +105,13 @@ export default function ReportEditor() {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [confirmRevert, setConfirmRevert] = useState(false);
   // Publishing is the one irreversible, client-visible action: it writes the
-  // whole in-editor payload and emails the client. Revise, revert and delete are
-  // all confirmed; this was a bare button next to them.
+  // whole in-editor payload and (optionally) emails the client. Revise, revert
+  // and delete are confirmed, but this was a bare button next to them.
   const [confirmPublish, setConfirmPublish] = useState(false);
+  // Opt-in notification for publish/revise. Unchecked by default and reset
+  // every time a dialog opens, per the agency's request that updates can go
+  // out silently.
+  const [notifyClient, setNotifyClient] = useState(false);
   const [annotations, setAnnotations] = useState([]);
   const [annInput, setAnnInput] = useState('');
   const [keywordRankings, setKeywordRankings] = useState([]);
@@ -371,7 +375,7 @@ export default function ReportEditor() {
       // edit-and-unpublish still goes through Save draft first.
       const body = action === 'revert-to-draft'
         ? { id: report.id, action }
-        : { id: report.id, action, note, ...buildPayload() };
+        : { id: report.id, action, note, ...(action === 'publish' || action === 'revise' ? { notify: notifyClient } : {}), ...buildPayload() };
       await put('/api/reports', body);
       // Clear `dirty` before navigating. This MUST happen for publish/revise/
       // revert: they all call nav(), and leaving `dirty` true made useBlocker
@@ -381,14 +385,27 @@ export default function ReportEditor() {
       // dialog above already says so explicitly — so clearing the flag is the
       // honest description of what just happened.
       markSaved();
-      const msg = action === 'publish' ? 'Published — client notified'
-        : action === 'revise' ? 'Revision published'
+      const msg = action === 'publish' ? (notifyClient ? 'Published — client notified' : 'Published')
+        : action === 'revise' ? (notifyClient ? 'Revision published — client notified' : 'Revision published')
         : action === 'revert-to-draft' ? 'Reverted to draft'
         : 'Draft saved';
       push(msg, 'success');
       if (action === 'publish' || action === 'revise' || action === 'revert-to-draft') nav(`/app/clients/${clientId}`);
       else { const fresh = await get(`/api/reports?single=1&id=${report.id}`); setReport(fresh); }
-    } catch (e) { push(e.message, 'error'); }
+    } catch (e) {
+      push(e.message, 'error');
+      // Self-heal a diverged editor: a 400 on publish/revise/save usually means
+      // the report's status is not what this editor loaded (published or
+      // revised from another tab, reverted, …). Re-fetch so the action bar
+      // shows the right buttons instead of a dead end — the toast above already
+      // says what the server rejected.
+      if (e.status === 400) {
+        try {
+          const fresh = await get(`/api/reports?single=1&id=${report.id}`);
+          if (fresh) setReport(fresh);
+        } catch { /* if the refetch fails too, keep the editor as-is */ }
+      }
+    }
     setSaving(false);
   };
 
@@ -760,11 +777,15 @@ export default function ReportEditor() {
           {isDraft ? (
             <>
               <Button variant='outline' disabled={saving} onClick={() => doSave('save')}><SaveIcon className='w-4 h-4' /> Save draft</Button>
-              <Button accent={accent} variant='accent' disabled={saving} onClick={() => setConfirmPublish(true)}><Send className='w-4 h-4' /> Publish & notify</Button>
+              <Button accent={accent} variant='accent' disabled={saving} onClick={() => { setNotifyClient(false); setConfirmPublish(true); }}><Send className='w-4 h-4' /> Publish</Button>
             </>
           ) : (
             <>
-              <Button accent={accent} variant='accent' disabled={saving} onClick={() => setReviseOpen(true)}><Send className='w-4 h-4' /> Publish revision</Button>
+              {/* "Revise report", not "Publish revision": admins look for the
+                  word revise — the server action is literally 'revise'. Both
+                  dialogs reset the notify toggle so the silent path is the
+                  default, never a remembered choice. */}
+              <Button accent={accent} variant='accent' disabled={saving} onClick={() => { setNotifyClient(false); setReviseOpen(true); }}><Send className='w-4 h-4' /> Revise report</Button>
               <Button variant='outline' disabled={saving} onClick={() => setConfirmRevert(true)}><Undo2 className='w-4 h-4' /> Revert to draft</Button>
             </>
           )}
@@ -797,11 +818,15 @@ export default function ReportEditor() {
         )}
       </div>
 
-      <Modal open={reviseOpen} onClose={() => setReviseOpen(false)} title='Publish a correction'
+      <Modal open={reviseOpen} onClose={() => setReviseOpen(false)} title='Publish a revision'
         footer={<><Button variant='outline' onClick={() => setReviseOpen(false)}>Cancel</Button><Button accent={accent} variant='accent' disabled={saving} onClick={() => { doSave('revise', reviseNote); setReviseOpen(false); }}>Publish revision</Button></>}>
         <div className='space-y-3'>
-          <div className='flex items-start gap-2 rounded-xl bg-amber-50 border border-amber-200 px-3 py-2.5 text-xs text-amber-800'><AlertTriangle className='w-4 h-4 mt-0.5 shrink-0' /> The current published version is snapshotted to the audit history (v{report.version}). The client is notified of the update.</div>
+          <div className='flex items-start gap-2 rounded-xl bg-amber-50 border border-amber-200 px-3 py-2.5 text-xs text-amber-800'><AlertTriangle className='w-4 h-4 mt-0.5 shrink-0' /> The current published version is snapshotted to the audit history (v{report.version}) before the update goes live.</div>
           <Field label='Correction note (optional)'><Input value={reviseNote} onChange={(e) => setReviseNote(e.target.value)} placeholder='e.g. Corrected backlink count' /></Field>
+          <label className='flex items-center gap-2 text-sm text-slate-700 dark:text-slate-300 cursor-pointer'>
+            <input type='checkbox' checked={notifyClient} onChange={(e) => setNotifyClient(e.target.checked)} className='w-4 h-4 rounded accent-emerald-600' />
+            Notify the client (in-app notification + email)
+          </label>
         </div>
       </Modal>
       <ConfirmDialog open={confirmLeave} onClose={() => { setConfirmLeave(false); if (blocker.state === 'blocked') blocker.reset(); }}
@@ -810,10 +835,15 @@ export default function ReportEditor() {
         confirmText='Discard changes' danger
         onConfirm={() => { setConfirmLeave(false); if (blocker.state === 'blocked') blocker.proceed(); }} />
       <ConfirmDialog open={confirmPublish} onClose={() => setConfirmPublish(false)}
-        title='Publish this report to the client?'
-        message={`The ${report.period_label} ${meta.label} report will go live on the client dashboard and the client will be notified immediately. Everything currently on this screen is published as-is — check the numbers before continuing. Use “Publish revision” afterwards to correct anything.`}
-        confirmText='Publish & notify'
-        onConfirm={async () => { await doSave('publish'); setConfirmPublish(false); }} />
+        title='Publish this report?'
+        message={`The ${report.period_label} ${meta.label} report will go live on the client dashboard${notifyClient ? ', and the client will be notified immediately' : ' — the client will NOT be notified and will see it next time they visit'}. Everything currently on this screen is published as-is — check the numbers before continuing. Use “Revise report” afterwards to correct anything.`}
+        confirmText='Publish'
+        onConfirm={async () => { await doSave('publish'); setConfirmPublish(false); }}>
+        <label className='mt-3 flex items-center gap-2 text-sm text-slate-700 dark:text-slate-300 cursor-pointer'>
+          <input type='checkbox' checked={notifyClient} onChange={(e) => setNotifyClient(e.target.checked)} className='w-4 h-4 rounded accent-emerald-600' />
+          Notify the client (in-app notification + email)
+        </label>
+      </ConfirmDialog>
       <ConfirmDialog open={confirmRevert} onClose={() => setConfirmRevert(false)}
         title='Unpublish this report?'
         message='The report will return to draft and disappear from the client dashboard until it is published again. The published figures are left exactly as they are — any edits on this screen are not applied, so save them first if you want to keep them.'

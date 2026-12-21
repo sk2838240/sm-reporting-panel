@@ -391,7 +391,7 @@ export function IconButton({ label, tone = 'neutral', size = 'md', padding, clas
 }
 
 /* ---------------- Confirm dialog ---------------- */
-export function ConfirmDialog({ open, onClose, onConfirm, title, message, confirmText = 'Confirm', danger }) {
+export function ConfirmDialog({ open, onClose, onConfirm, title, message, confirmText = 'Confirm', danger, children }) {
   return (
     <Modal open={open} onClose={onClose} title={title}
       footer={<>
@@ -399,6 +399,8 @@ export function ConfirmDialog({ open, onClose, onConfirm, title, message, confir
         <Button variant={danger ? 'danger' : 'primary'} onClick={onConfirm}>{confirmText}</Button>
       </>}>
       <p className='text-sm text-slate-600 dark:text-slate-300'>{message}</p>
+      {/* Optional extra content (e.g. the publish/revise notification toggle). */}
+      {children}
     </Modal>
   );
 }
