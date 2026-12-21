@@ -423,8 +423,12 @@ export default function ClientDashboard() {
               <div style={{ order: getOrder('breakdown') }} className='mb-6'>
                 {meta.breakdown2 ? (
                   <>
-                    <BreakdownTable meta={meta} series={series} categoryFilter={meta.breakdown.defaults} title={meta.breakdown.label} subtitle={`Month-by-month counts by ${meta.breakdown.itemNoun}.`} />
-                    {show('backlinkActivity') && <BreakdownTable meta={meta} series={series} categoryFilter={meta.breakdown2.defaults} title={meta.breakdown2.label} subtitle={`Month-by-month counts by ${meta.breakdown2.itemNoun}.`} />}
+                    <BreakdownTable meta={meta} series={series} categoryFilter={meta.breakdown.defaults} otherDefaults={meta.breakdown2.defaults}
+                      sections={selectedReport?.lists?._breakdown_sections} section='primary'
+                      title={meta.breakdown.label} subtitle={`Month-by-month counts by ${meta.breakdown.itemNoun}.`} />
+                    {show('backlinkActivity') && <BreakdownTable meta={meta} series={series} categoryFilter={meta.breakdown2.defaults} otherDefaults={meta.breakdown.defaults}
+                      sections={selectedReport?.lists?._breakdown_sections} section='backlink' customsFallback={false}
+                      title={meta.breakdown2.label} subtitle={`Month-by-month counts by ${meta.breakdown2.itemNoun}.`} />}
                   </>
                 ) : (
                   <BreakdownTable meta={meta} series={series} />
@@ -603,7 +607,7 @@ function DeltaPill({ delta }) {
   return <Badge color={color}>{sign}{Math.abs(delta.abs) >= 1000 ? Math.round(delta.abs).toLocaleString() : fmtRaw(delta.abs)}{delta.pct !== null ? ` · ${sign}${delta.pct.toFixed(1)}%` : ''}</Badge>;
 }
 
-function BreakdownTable({ meta, series, categoryFilter, title, subtitle }) {
+function BreakdownTable({ meta, series, categoryFilter, otherDefaults, sections, section, customsFallback = true, title, subtitle }) {
   const firstPlatform = meta.platforms?.[0]?.key || null;
   const [platform, setPlatform] = useState(firstPlatform);
   // Switching SEO -> Social reuses this instance, so `platform` stayed null from
@@ -617,14 +621,26 @@ function BreakdownTable({ meta, series, categoryFilter, title, subtitle }) {
       else Object.keys(r.breakdowns || {}).forEach((c) => set.add(c));
     });
     let arr = [...set];
-    // If a categoryFilter is provided, include BOTH the defaults AND any custom categories
-    // that aren't in the other breakdown's defaults (so new platforms/link types show up)
     if (categoryFilter) {
-      const otherDefaults = meta.breakdown2?.defaults || [];
-      arr = arr.filter((c) => categoryFilter.includes(c) || !otherDefaults.includes(c));
+      // Saved section markers (lists._breakdown_sections, written by the
+      // editor) are authoritative when present — exact even for custom
+      // categories. The old name-based filter hardcoded the "other" side's
+      // defaults as breakdown2's, which made the Backlink Activity table's
+      // filter a tautology (`bkDefaults.includes(c) || !bkDefaults.includes(c)`)
+      // and leaked every review category into it. Legacy reports without
+      // markers follow the editor's ownership rule: the backlink section owns
+      // only its seeded defaults (customsFallback=false); the reviews section
+      // owns its defaults plus every category that is not a backlink default.
+      const exclude = otherDefaults || [];
+      arr = arr.filter((c) => {
+        const sec = sections?.[c];
+        if (sec) return sec === section;
+        if (categoryFilter.includes(c)) return true;
+        return customsFallback && !exclude.includes(c);
+      });
     }
     return arr;
-  }, [series, platform, meta, categoryFilter]);
+  }, [series, platform, meta, categoryFilter, otherDefaults, sections, section, customsFallback]);
 
   const tblTitle = title || meta.breakdown.label;
   const tblSubtitle = subtitle || `Month-by-month counts by ${meta.breakdown.itemNoun}.`;

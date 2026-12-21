@@ -48,15 +48,24 @@ export default withHandler('reports-structure', async (req, res) => {
   const breakdownCategories = new Set();
   const brandKeywords = new Set();
   const rankingKeywords = new Set();
+  // Section markers carried forward so a new draft seeds custom ORM breakdown
+  // categories into the section they were entered in — the flat category list
+  // above cannot tell the two sections apart. rows are newest-first, so the
+  // first marker seen for a name wins.
+  const breakdownSections = {};
   for (const r of rows) {
     for (const k of Object.keys(r.metrics || {})) metricKeys.add(k);
     for (const k of Object.keys(r.breakdowns || {})) breakdownCategories.add(k);
     for (const kw of (r.lists?.brand_keywords || [])) if (kw?.keyword) brandKeywords.add(kw.keyword);
     for (const kw of (r.lists?.keyword_rankings || [])) if (kw?.keyword) rankingKeywords.add(kw.keyword);
+    for (const [name, sec] of Object.entries(r.lists?._breakdown_sections || {})) {
+      if (!(name in breakdownSections)) breakdownSections[name] = sec;
+    }
   }
   return res.status(200).json({
     metricKeys: [...metricKeys],
     breakdownCategories: [...breakdownCategories],
+    breakdownSections,
     brandKeywords: [...brandKeywords].map(k => ({ keyword: k, position: '', asset: '' })),
     rankingKeywords: [...rankingKeywords].map(k => ({ keyword: k, position: '' })),
   });

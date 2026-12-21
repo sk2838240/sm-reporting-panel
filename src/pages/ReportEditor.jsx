@@ -226,11 +226,15 @@ export default function ReportEditor() {
           }
           return stCache;
         };
+        let structureSections = {};
         if (rep.status === 'draft' && isEmpty) {
           const st = await loadStructure();
           if (st) {
             mRaw = applyStructureMetrics(st, meta, mRaw);
             bRaw = applyStructureBreakdown(st, meta, bRaw);
+            // Carry the source reports' section markers so seeded custom ORM
+            // breakdown categories land back in the section they were entered.
+            structureSections = st.breakdownSections || {};
           }
         }
         const sp = splitMetrics(mRaw, meta);
@@ -238,19 +242,33 @@ export default function ReportEditor() {
         setCustom(sp.custom);
         let br = splitBreakdown(bRaw, meta);
         br = seedDefaults(br, meta);
-        // For ORM with breakdown2 (backlink activity), split out backlink-type categories
-        // from the already-seeded breakdown so we don't lose seeded defaults
+        // For ORM with breakdown2 (backlink activity), split out backlink-type
+        // categories from the already-seeded breakdown so we don't lose seeded
+        // defaults.
         if (meta.breakdown2) {
           const bkDefaults = meta.breakdown2.defaults;
           // The two buckets must be disjoint. A category in neither default list
           // used to satisfy `!reviewDefaults.includes(...)` and land in BOTH, so
           // it rendered twice and the empty backlink copy overwrote the typed
           // review value in buildPayload — the number was silently lost on save.
-          // Ownership rule: a category belongs to the backlink section only if
-          // it is one of its seeded defaults; everything else is a review row.
-          const bkBr = br.filter((b) => bkDefaults.includes(b.name));
-          br = br.filter((b) => !bkDefaults.includes(b.name));
-          setBreakdown(br);
+          //
+          // Ownership: saved section markers (lists._breakdown_sections, carried
+          // forward from the structure for empty drafts) are authoritative —
+          // each category returns to the section it was entered in, custom
+          // categories included. Legacy reports without markers fall back to
+          // the defaults rule: a category belongs to the backlink section only
+          // if it is one of its seeded defaults; everything else is a review row.
+          const markers = { ...structureSections, ...(rep.lists?._breakdown_sections || {}) };
+          const bkBr = [];
+          const primaryBr = [];
+          br.forEach((b) => {
+            const sec = markers[b.name];
+            if (sec === 'backlink') bkBr.push(b);
+            else if (sec === 'primary') primaryBr.push(b);
+            else if (bkDefaults.includes(b.name)) bkBr.push(b);
+            else primaryBr.push(b);
+          });
+          setBreakdown(primaryBr);
           const bkNames = new Set(bkBr.map((b) => b.name));
           bkDefaults.forEach((d) => { if (!bkNames.has(d)) bkBr.push({ name: d, value: '' }); });
           setBacklinkBreakdown(bkBr);
@@ -333,15 +351,22 @@ export default function ReportEditor() {
     let metrics;
     if (!meta.hasPlatforms) {
       metrics = { ...coreValues };
-      custom.forEach((c) => { if (c.name) metrics[c.name] = c.value; });
+      // A custom row typed with a CORE key's name must not overwrite the core
+      // figure — the core value (written first) wins.
+      custom.forEach((c) => { if (c.name && !(c.name in metrics)) metrics[c.name] = c.value; });
     } else {
       metrics = {};
       meta.platforms.forEach((p) => {
         metrics[p.key] = { ...(coreValues[p.key] || {}) };
-        (custom[p.key] || []).forEach((c) => { if (c.name) metrics[p.key][c.name] = c.value; });
+        (custom[p.key] || []).forEach((c) => { if (c.name && !(c.name in metrics[p.key])) metrics[p.key][c.name] = c.value; });
       });
     }
     let breakdowns;
+    // Section markers for the flat breakdowns map: names alone cannot tell the
+    // two ORM tables apart, so custom categories used to leak across sections
+    // on the dashboard and jump sections on reload. Stored beside the other _
+    // metadata keys in `lists`.
+    let sections = null;
     if (!meta.hasPlatforms) {
       breakdowns = {};
       // Backlink rows first, review rows second: breakdowns is a flat
@@ -351,8 +376,17 @@ export default function ReportEditor() {
       // Seeded-but-untouched default rows are skipped: writing them stored an
       // explicit null for every category on every save.
       const put = (b) => { if (b.name && b.value !== '' && b.value !== null && b.value !== undefined) breakdowns[b.name] = b.value; };
-      if (meta.breakdown2) backlinkBreakdown.forEach(put);
-      breakdown.forEach(put);
+      if (meta.breakdown2) {
+        backlinkBreakdown.forEach(put);
+        breakdown.forEach(put);
+        // Review rows win value collisions above, so they win the marker too —
+        // the two stay consistent.
+        sections = {};
+        backlinkBreakdown.forEach((b) => { if (b.name) sections[b.name] = 'backlink'; });
+        breakdown.forEach((b) => { if (b.name) sections[b.name] = 'primary'; });
+      } else {
+        breakdown.forEach(put);
+      }
     } else {
       breakdowns = {};
       meta.platforms.forEach((p) => {
@@ -362,7 +396,7 @@ export default function ReportEditor() {
         });
       });
     }
-    return { metrics: cleanObj(metrics), breakdowns: cleanObj(breakdowns), lists: { ...lists, keyword_rankings: keywordRankings, keyword_status: keywordStatus, work_done: workDone, page_updates: pageUpdates, ga_metrics: gaMetrics, ga_metrics_title: gaMetricsTitle, ...notesToPayload(notes), _section_visibility: sectionVisibility, _section_order: sectionOrder }, achievements };
+    return { metrics: cleanObj(metrics), breakdowns: cleanObj(breakdowns), lists: { ...lists, keyword_rankings: keywordRankings, keyword_status: keywordStatus, work_done: workDone, page_updates: pageUpdates, ga_metrics: gaMetrics, ga_metrics_title: gaMetricsTitle, ...notesToPayload(notes), _section_visibility: sectionVisibility, _section_order: sectionOrder, ...(sections ? { _breakdown_sections: sections } : {}) }, achievements };
   };
 
   const doSave = async (action, note) => {
@@ -964,14 +998,17 @@ function copyBreakdown(src, meta, target) {
 
   if (meta.breakdown2) {
     const backlinkDefaults = meta.breakdown2.defaults;
-    // Same disjoint ownership rule as the load effect: only seeded backlink
-    // defaults belong to the backlink section. The old filter also matched any
+    // Prefer the source report's saved section markers; legacy reports fall
+    // back to the disjoint ownership rule (only seeded backlink defaults
+    // belong to the backlink section). The old filter also matched any
     // category in neither default list, so a custom review row was copied into
     // both sections and its value was then overwritten on save.
+    const markers = src.lists?._breakdown_sections || {};
+    const isBacklink = (name) => (name in markers ? markers[name] === 'backlink' : backlinkDefaults.includes(name));
     if (target === 'backlink') {
-      return toRows(entries.filter(([name]) => backlinkDefaults.includes(name)));
+      return toRows(entries.filter(([name]) => isBacklink(name)));
     }
-    return toRows(entries.filter(([name]) => !backlinkDefaults.includes(name)));
+    return toRows(entries.filter(([name]) => !isBacklink(name)));
   }
 
   return toRows(entries);
