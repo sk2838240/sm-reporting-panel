@@ -7,6 +7,9 @@ const AuthContext = createContext(null);
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [profile, setProfile] = useState(null);
+  // The signed-in client's own row — /api/me attaches it for client role.
+  // The client dashboard self-fetches by its slug (URLs are slug-only).
+  const [client, setClient] = useState(null);
   const [session, setSession] = useState(null);
   const [loading, setLoading] = useState(true);
   const [profileError, setProfileError] = useState(null);
@@ -33,6 +36,7 @@ export function AuthProvider({ children }) {
         const data = await api('/api/me');
         setProfile(data.profile);
         setUser(data.user);
+        setClient(data.client || null);
         profileLoaded.current = true;
         setProfileError(null);
         return data.profile;
@@ -43,12 +47,14 @@ export function AuthProvider({ children }) {
           const data = await api('/api/me');
           setProfile(data.profile);
           setUser(data.user);
+          setClient(data.client || null);
           profileLoaded.current = true;
           setProfileError(null);
           return data.profile;
         } catch (e2) {
           setProfile(null);
           setUser(null);
+          setClient(null);
           setProfileError(e2.message || 'Failed to load profile');
           return null;
         }
@@ -122,6 +128,7 @@ export function AuthProvider({ children }) {
         // to sign in on this browser would inherit.
         setProfile(null);
         setUser(null);
+        setClient(null);
         setSession(null);
         setProfileError(null);
         profileLoaded.current = false;
@@ -137,6 +144,7 @@ export function AuthProvider({ children }) {
     await supabase.auth.signOut();
     setProfile(null);
     setUser(null);
+    setClient(null);
     setSession(null);
     setProfileError(null);
     profileLoaded.current = false;
@@ -144,7 +152,7 @@ export function AuthProvider({ children }) {
   }, []);
 
   return (
-    <AuthContext.Provider value={{ user, profile, session, loading, profileError, retrying, refreshProfile, signOut }}>
+    <AuthContext.Provider value={{ user, profile, client, session, loading, profileError, retrying, refreshProfile, signOut }}>
       {children}
     </AuthContext.Provider>
   );

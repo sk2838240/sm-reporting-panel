@@ -24,9 +24,13 @@ const MODES = [
 
 export default function ClientDashboard() {
   const { clientId: paramClientId } = useParams();
-  const { profile } = useAuth();
+  const { profile, client: meClient } = useAuth();
   const { push } = useToast();
-  const clientId = paramClientId || profile?.client_id;
+  // Self-fetch identifier. Admin previews pass the client's slug as the URL
+  // param; a signed-in client uses the slug from their own /api/me row. The
+  // clients-single endpoint resolves by slug only — numeric primary keys are
+  // internal to API bodies, never URLs.
+  const clientId = paramClientId || meClient?.slug;
   const role = profile?.role;
   const [client, setClient] = useState(null);
   const [searchParams, setSearchParams] = useSearchParams();
@@ -52,7 +56,10 @@ export default function ClientDashboard() {
     if (!clientId) { setLoading(false); return; }
     setLoading(true);
     try {
-      const c = await get(`/api/clients?single=1&id=${clientId}`);
+      // `clientId` is the URL param (or the signed-in profile's client_id) —
+      // a slug or a numeric id; the server resolves either and returns the
+      // row, whose numeric `id` is what every subsequent API call must use.
+      const c = await get(`/api/clients?single=1&id=${encodeURIComponent(clientId)}`);
       setClient(c);
       // An empty array is truthy, so `|| SERVICE_ORDER` did not catch it and
       // svcList[0] was undefined — SERVICE_META['undefined'] is undefined and
@@ -64,9 +71,9 @@ export default function ClientDashboard() {
         setLoading(false); return;
       }
       const [r, t, a] = await Promise.all([
-        get(`/api/reports?clientId=${clientId}&service=${service}`),
-        get(`/api/targets?clientId=${clientId}&service=${service}`),
-        get(`/api/annotations?clientId=${clientId}&service=${service}`),
+        get(`/api/reports?clientId=${c.id}&service=${service}`),
+        get(`/api/targets?clientId=${c.id}&service=${service}`),
+        get(`/api/annotations?clientId=${c.id}&service=${service}`),
       ]);
       // Clients only see published reports. Admins (super_admin, team_admin) see all reports including drafts.
       const isAdmin = role === 'super_admin' || role === 'team_admin';
@@ -520,15 +527,20 @@ function MetricCard({ meta, metric, platform, series, latest, prev, mode, target
   const target = targetRow ? Number(targetRow.target_value) : null;
 
   let badge = null, bars = null, sub = null, chartTarget = null, chartTrailing = null;
-  if (mode === 'mom') { const d = momDelta(series, idx, metric.key, pkey, metric.lowerBetter); badge = d; bars = { current: cur, previous: prev ? getValue(prev, metric.key, pkey) : null }; sub = 'vs last period'; }
-  else if (mode === 'yoy') { const d = yoyDelta(series, idx, metric.key, pkey, metric.lowerBetter); badge = d; bars = { current: cur, previous: d.prev }; sub = d.prev === null ? 'no report from last year' : 'vs same period last year'; }
+  // Shared metric formatter + the real period labels for the comparison bars
+  // (month names or range names instead of the old ambiguous "Last"/"This").
+  const metricFmt = (v) => fmtNum(v, metric.format) + (metric.suffix || '');
+  const curShort = shortPeriod(series[idx]?.period_label) || 'This';
+  let barLabels = { prev: 'Last', cur: curShort };
+  if (mode === 'mom') { const d = momDelta(series, idx, metric.key, pkey, metric.lowerBetter); badge = d; bars = { current: cur, previous: prev ? getValue(prev, metric.key, pkey) : null }; sub = 'vs last period'; barLabels = { prev: idx > 0 ? (shortPeriod(series[idx - 1]?.period_label) || 'Last') : 'Last', cur: curShort }; }
+  else if (mode === 'yoy') { const d = yoyDelta(series, idx, metric.key, pkey, metric.lowerBetter); badge = d; bars = { current: cur, previous: d.prev }; sub = d.prev === null ? 'no report from last year' : 'vs same period last year'; barLabels = { prev: d.prev !== null ? 'Last year' : 'Last', cur: curShort }; }
   else if (mode === 'trailing3') { const avg = trailingAvg(series, idx, metric.key, pkey, 3); chartTrailing = series.map((_, i) => trailingAvg(series, i, metric.key, pkey, 3)); sub = `3-mo avg: ${avg === null ? '—' : fmtNum(avg, metric.format)}`; }
   else if (mode === 'trailing6') { const avg = trailingAvg(series, idx, metric.key, pkey, 6); chartTrailing = series.map((_, i) => trailingAvg(series, i, metric.key, pkey, 6)); sub = `6-mo avg: ${avg === null ? '—' : fmtNum(avg, metric.format)}`; }
   // vsTarget returns null when EITHER the value or the target is missing, so
   // distinguish "no goal set" from "no figure entered for this month" — the
   // old single message claimed there was no target when one existed.
   else if (mode === 'target') { const v = vsTarget(cur, target, metric.lowerBetter); chartTarget = target; sub = v ? `${fmtPct(v.pct)} of goal${v.met ? ' · reached' : ` · ${fmtNum(Math.abs(v.remaining), metric.format)} to go`}` : (target === null ? 'No target set' : 'No figure for this month'); }
-  else if (mode === 'custom' && customSets) { const a = rangeAggregate(customSets.a, metric.key, pkey); const b = rangeAggregate(customSets.b, metric.key, pkey); badge = compare(b, a, metric.lowerBetter); bars = { current: b, previous: a }; sub = 'range B vs range A'; }
+  else if (mode === 'custom' && customSets) { const a = rangeAggregate(customSets.a, metric.key, pkey); const b = rangeAggregate(customSets.b, metric.key, pkey); badge = compare(b, a, metric.lowerBetter); bars = { current: b, previous: a }; sub = 'range B vs range A'; barLabels = { prev: 'Range A', cur: 'Range B' }; }
 
   const chartData = series.map((r) => ({ label: r.period_label, shortLabel: shortPeriod(r.period_label), value: getValue(r, metric.key, pkey), periodStart: r.period_start }));
   const color = platform?.color || meta.accent;
@@ -551,9 +563,9 @@ function MetricCard({ meta, metric, platform, series, latest, prev, mode, target
         </div>
         {badge && <DeltaPill delta={badge} />}
       </div>
-      {bars && <div className='mt-3'><ComparisonBars current={bars.current} previous={bars.previous} color={color} /></div>}
+      {bars && <div className='mt-3'><ComparisonBars current={bars.current} previous={bars.previous} color={color} prevLabel={barLabels.prev} curLabel={barLabels.cur} valueFmt={metricFmt} /></div>}
       <div className='mt-3'>
-        <TrendChart data={chartData} color={color} target={chartTarget} trailing={chartTrailing} annotations={annotations} height={150} valueFmt={(v) => fmtNum(v, metric.format) + (metric.suffix || '')} />
+        <TrendChart data={chartData} color={color} target={chartTarget} trailing={chartTrailing} annotations={annotations} height={150} valueFmt={metricFmt} ariaLabel={`${metric.label}${platform ? ' · ' + platform.label : ''} trend`} />
       </div>
     </div>
   );
@@ -572,7 +584,7 @@ function CustomMetricCard({ label, value, delta, accent, format, series, metricK
         {delta && delta.abs !== null && <DeltaPill delta={delta} />}
       </div>
       <div className='mt-2'>
-        <TrendChart data={chartData} color={accent} annotations={annotations} height={100} valueFmt={fmtRaw} />
+        <TrendChart data={chartData} color={accent} annotations={annotations} height={100} valueFmt={fmtRaw} ariaLabel={`${label} trend`} />
       </div>
     </div>
   );

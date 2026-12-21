@@ -81,7 +81,7 @@ function notesToPayload(notes) {
 }
 
 export default function ReportEditor() {
-  const { reportId } = useParams();
+  const { reportId, clientId } = useParams();
   const nav = useNavigate();
   const { push } = useToast();
   const { profile } = useAuth();
@@ -199,7 +199,10 @@ export default function ReportEditor() {
         const rep = await get(`/api/reports?single=1&id=${reportId}`);
         setReport(rep);
         const meta = SERVICE_META[rep.service];
-        const c = await get(`/api/clients?single=1&id=${rep.client_id}`);
+        // The client resolves by the URL's slug segment — the route is nested under
+        // /app/clients/:clientId. rep.client_id stays the numeric FK for the
+        // data queries below (structure, annotations, payloads).
+        const c = await get(`/api/clients?single=1&id=${encodeURIComponent(clientId)}`);
         setClient(c);
         let mRaw = rep.metrics || {}, bRaw = rep.breakdowns || {};
         const isEmpty = Object.keys(mRaw).length === 0 && Object.keys(bRaw).length === 0;
@@ -383,7 +386,7 @@ export default function ReportEditor() {
         : action === 'revert-to-draft' ? 'Reverted to draft'
         : 'Draft saved';
       push(msg, 'success');
-      if (action === 'publish' || action === 'revise' || action === 'revert-to-draft') nav(`/app/clients/${report.client_id}`);
+      if (action === 'publish' || action === 'revise' || action === 'revert-to-draft') nav(`/app/clients/${clientId}`);
       else { const fresh = await get(`/api/reports?single=1&id=${report.id}`); setReport(fresh); }
     } catch (e) { push(e.message, 'error'); }
     setSaving(false);
@@ -451,7 +454,7 @@ export default function ReportEditor() {
 
   return (
     <div className='max-w-4xl mx-auto'>
-      <BackButton to={`/app/clients/${report.client_id}`} label={`Back to ${client?.company_name || 'client'}`} className='mb-4' />
+      <BackButton to={`/app/clients/${clientId}`} label={`Back to ${client?.company_name || 'client'}`} className='mb-4' />
       <div className='flex flex-wrap items-center justify-between gap-3 mb-6'>
         <div>
           <div className='flex items-center gap-2'>
@@ -829,7 +832,7 @@ export default function ReportEditor() {
             // Clear `dirty` first, or useBlocker intercepts this nav and pops a
             // spurious "Leave without saving?" over a successful delete.
             markSaved();
-            nav(`/app/clients/${report.client_id}`);
+            nav(`/app/clients/${clientId}`);
           } catch (e) { push(e.message, 'error'); }
         }} />
     </div>

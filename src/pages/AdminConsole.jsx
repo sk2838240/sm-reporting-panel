@@ -86,7 +86,7 @@ function ClientsTab() {
 
   const columns = [
     { key: 'company_name', label: 'Client', render: (c) => (
-      <button onClick={() => nav(`/app/clients/${c.id}`)} className='flex items-center gap-2.5 text-left group'>
+      <button onClick={() => nav(`/app/clients/${c.slug}`)} className='flex items-center gap-2.5 text-left group'>
         <div className='h-8 w-8 rounded-lg bg-slate-100 dark:bg-slate-700 flex items-center justify-center text-slate-500 dark:text-slate-400 overflow-hidden'>{c.logo_url ? <img src={c.logo_url} alt='' className='h-full w-full object-cover' /> : <Building2 className='w-4 h-4' />}</div>
         <div>
           <span className='font-semibold text-slate-800 dark:text-slate-200 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 block'>{c.company_name}</span>
@@ -248,14 +248,16 @@ function AccessModal({ client, team, onClose, onChanged }) {
   useEffect(() => {
     (async () => {
       try {
-        const c = await get(`/api/clients?single=1&id=${client.id}`);
+        const c = await get(`/api/clients?single=1&id=${client.slug}`);
         setAssigned(c.team || []);
       } catch {}
     })();
-  }, [client.id]);
+    // Slug is immutable per client and travels with the id; both are listed so
+    // the dependency array is honest about what the fetch reads.
+  }, [client.id, client.slug]);
 
   const refresh = async () => {
-    const c = await get(`/api/clients?single=1&id=${client.id}`);
+    const c = await get(`/api/clients?single=1&id=${client.slug}`);
     setAssigned(c.team || []);
     onChanged();
   };

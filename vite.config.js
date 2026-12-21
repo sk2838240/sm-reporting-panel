@@ -16,5 +16,20 @@ export default defineConfig(({ mode }) => {
     plugins: [react(), tailwindcss()],
     envPrefix: ['VITE_', 'NEXT_PUBLIC_'],
     define: processEnvDefines,
+    build: {
+      rollupOptions: {
+        output: {
+          // Split the big third-party libraries into their own chunks so they
+          // cache across deploys (app code changes often; react/supabase/
+          // framer-motion do not) and no single chunk trips the 500 kB warning
+          // on its own.
+          manualChunks: {
+            'vendor-react': ['react', 'react-dom', 'react-router-dom'],
+            'vendor-supabase': ['@supabase/supabase-js'],
+            'vendor-motion': ['framer-motion'],
+          },
+        },
+      },
+    },
   };
 });

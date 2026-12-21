@@ -36,7 +36,10 @@ export default function ClientDetail() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const c = await get(`/api/clients?single=1&id=${clientId}`);
+      // `clientId` is the URL param — a slug or a numeric id; the server
+      // resolves either and returns the row, whose numeric `id` is what every
+      // subsequent API call must use.
+      const c = await get(`/api/clients?single=1&id=${encodeURIComponent(clientId)}`);
       setClient(c);
       setObjectives(Array.isArray(c.objectives) ? c.objectives : []);
       setCompareVisible(c.compare_visible !== false);
@@ -53,9 +56,9 @@ export default function ClientDetail() {
       // targets form, or vice versa. Sequential awaits also mean `finally` below
       // can always clear the service tag, so a failed fetch can never leave the
       // TargetsCard stuck on "Loading targets…" with Save disabled and no retry.
-      try { setReports(await get(`/api/reports?clientId=${clientId}&service=${service}`) || []); }
+      try { setReports(await get(`/api/reports?clientId=${c.id}&service=${service}`) || []); }
       catch (e) { setReports([]); push(`Could not load ${SERVICE_META[service]?.label} reports: ${e.message}`, 'error'); }
-      try { setTargets(await get(`/api/targets?clientId=${clientId}&service=${service}`) || []); }
+      try { setTargets(await get(`/api/targets?clientId=${c.id}&service=${service}`) || []); }
       catch (e) { setTargets([]); push(`Could not load targets: ${e.message}`, 'error'); }
       // Tag the batch with the service it was fetched for. A tab switch leaves
       // the previous service's rows in `targets` until this resolves, and the
@@ -84,7 +87,7 @@ export default function ClientDetail() {
   const toggleCompare = async (v) => {
     setCompareVisible(v);
     try {
-      await put('/api/clients', { id: clientId, compare_visible: v });
+      await put('/api/clients', { id: client.id, compare_visible: v });
       push(v ? 'Comparison modes visible to client' : 'Comparison modes hidden from client', 'success');
       load();
     } catch (e) {
@@ -118,7 +121,7 @@ export default function ClientDetail() {
     ) },
     { key: 'edit', label: 'Edit', render: (r) => (
       <div className='flex gap-1 justify-end'>
-        {!r.delete_requested && <button onClick={() => nav(`/app/reports/${r.id}/edit`)} className='inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700' title={r.status === 'draft' ? 'Edit draft' : 'Revise'}><Pencil className='w-3.5 h-3.5' /> {r.status === 'draft' ? 'Edit' : 'Revise'}</button>}
+        {!r.delete_requested && <button onClick={() => nav(`/app/clients/${client.slug}/reports/${r.id}/edit`)} className='inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700' title={r.status === 'draft' ? 'Edit draft' : 'Revise'}><Pencil className='w-3.5 h-3.5' /> {r.status === 'draft' ? 'Edit' : 'Revise'}</button>}
         {r.status === 'draft' && <button onClick={() => setConfirmPublish(r)} className='inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-900/20' title='Publish and notify client'><Send className='w-3.5 h-3.5' /></button>}
         {r.status === 'published' && !r.delete_requested && <button onClick={() => setConfirmRevert(r)} className='p-1.5 rounded-lg text-slate-400 hover:bg-amber-50 dark:hover:bg-amber-900/20 hover:text-amber-600' title='Unpublish report'><Undo2 className='w-3.5 h-3.5' /></button>}
         {/* Super admin: delete any report. Team admin: request deletion (strikethrough). */}
@@ -181,7 +184,7 @@ export default function ClientDetail() {
               // Always send the array — including when it is empty, so clearing
               // the last objective can actually be persisted.
               const cleaned = objectives.map((o) => String(o ?? '').trim()).filter(Boolean);
-              await put('/api/clients', { id: clientId, objectives: cleaned });
+              await put('/api/clients', { id: client.id, objectives: cleaned });
               setObjectives(cleaned);
               push('Objectives saved', 'success');
             } catch (e) { push(e.message, 'error'); }
@@ -214,7 +217,7 @@ export default function ClientDetail() {
           </SectionCard>
         </div>
         <div>
-          <TargetsCard clientId={clientId} service={service} targets={targets} targetsBelongToService={targetsForService === service} targetsVisible={client.targets_visible !== false} onChanged={load} />
+          <TargetsCard clientId={client.id} service={service} targets={targets} targetsBelongToService={targetsForService === service} targetsVisible={client.targets_visible !== false} onChanged={load} />
 
           <SectionCard title='Client dashboard' subtitle='What the client sees on their dashboard.' icon={Eye} accent={meta.accent} className='mt-6'
             actions={<SectionToggle visible={compareVisible} onChange={toggleCompare} accent={meta.accent} />}>
@@ -228,7 +231,7 @@ export default function ClientDetail() {
         </div>
       </div>
 
-      {newOpen && <NewReportModal clientId={clientId} service={service} meta={meta} onClose={() => setNewOpen(false)} onCreated={(id) => { setNewOpen(false); nav(`/app/reports/${id}/edit`); }} />}
+      {newOpen && <NewReportModal clientId={client.id} service={service} meta={meta} onClose={() => setNewOpen(false)} onCreated={(id) => { setNewOpen(false); nav(`/app/clients/${client.slug}/reports/${id}/edit`); }} />}
       <ConfirmDialog open={!!confirmRevert} onClose={() => setConfirmRevert(null)} title='Unpublish this report?'
         message={`The ${confirmRevert?.period_label} report will return to draft and disappear from the client dashboard until it is published again. This is a live report the client can currently see.`}
         confirmText='Unpublish' danger

@@ -43,9 +43,9 @@ There is **no open signup**. Every account originates from an admin invite.
 | `/app/team` | `super_admin` | Admin console, Team tab |
 | `/app/audit` | `super_admin` | Admin console, Audit Log tab |
 | `/app/definitions` | `super_admin` | Admin console, Definitions tab |
-| `/app/clients/:clientId` | `super_admin`, `team_admin` | Client detail + reports + targets |
-| `/app/clients/:clientId/dashboard` | `super_admin`, `team_admin` | Dashboard preview |
-| `/app/reports/:reportId/edit` | `super_admin`, `team_admin` | Report editor |
+| `/app/clients/:clientId` | `super_admin`, `team_admin` | Client detail + reports + targets. `:clientId` is the client's slug |
+| `/app/clients/:clientId/dashboard` | `super_admin`, `team_admin` | Dashboard preview (slug) |
+| `/app/clients/:clientId/reports/:reportId/edit` | `super_admin`, `team_admin` | Report editor |
 | `/devop` | `super_admin` | DevOp portal (source + DB browser) |
 
 Any other path redirects to `/app`.

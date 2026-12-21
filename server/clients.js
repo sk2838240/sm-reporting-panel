@@ -32,6 +32,21 @@ function sanitiseClient(row) {
   return { ...row, services: normaliseServices(row.services) || [] };
 }
 
+// company_name -> URL slug: lowercase, accent-folded, runs of non-alphanumeric
+// characters collapsed to single dashes. Mirrors the backfill in migration
+// 0008 (which dashes accents instead of folding them — both yield valid,
+// unique, immutable slugs).
+function slugify(name) {
+  return String(name || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 60)
+    .replace(/-+$/g, '');
+}
+
 export default withHandler('clients', async (req, res) => {
   const ctx = await getProfile(req);
   if (!ctx) return res.status(401).json({ error: 'Unauthorized' });
@@ -41,21 +56,25 @@ export default withHandler('clients', async (req, res) => {
     const { single, id, search, service, status, assignee, includeArchived } = req.query;
 
     if (single === '1' && id) {
+      // `id` is the client's SLUG — the only identifier URLs carry (migration
+      // 0008). No numeric fallback and no redirects: no pre-slug links were
+      // ever shared. Numeric primary keys remain the internal identifier for
+      // API bodies (PUT/POST, assignments, targets).
+      const { data: found, error: foundErr } = await supabase.from('clients').select('id, status').eq('slug', String(id)).maybeSingle();
+      if (foundErr) throw foundErr;
+      if (!found) return res.status(404).json({ error: 'Client not found' });
       // Client-role callers get a SPECIFIC answer for their own archived
       // account so the dashboard can render an "Account inactive" state
       // instead of a generic forbidden toast. canAccessClient denies the same
       // case on every other endpoint; this only shapes the message on the one
       // request the dashboard makes first.
-      if (profile.role === 'client' && profile.client_id === Number(id)) {
-        const { data: own } = await supabase.from('clients').select('status').eq('id', id).maybeSingle();
-        if (own?.status === 'archived') {
-          return res.status(403).json({ error: 'This client account has been archived. Contact your agency to restore access.', code: 'client_archived' });
-        }
+      if (profile.role === 'client' && profile.client_id === found.id && found.status === 'archived') {
+        return res.status(403).json({ error: 'This client account has been archived. Contact your agency to restore access.', code: 'client_archived' });
       }
-      if (!(await canAccessClient(profile, id))) return res.status(403).json({ error: 'Forbidden' });
-      const { data: client, error } = await supabase.from('clients').select('*').eq('id', id).maybeSingle();
+      if (!(await canAccessClient(profile, found.id))) return res.status(403).json({ error: 'Forbidden' });
+      const { data: client, error } = await supabase.from('clients').select('*').eq('id', found.id).maybeSingle();
       if (error) throw error;
-      const { data: assigns } = await supabase.from('client_assignments').select('team_member_id').eq('client_id', id);
+      const { data: assigns } = await supabase.from('client_assignments').select('team_member_id').eq('client_id', found.id);
       let team = [];
       if (assigns?.length) {
         const ids = assigns.map(a => a.team_member_id);
@@ -127,10 +146,21 @@ export default withHandler('clients', async (req, res) => {
     if (normalised === null) {
       return res.status(400).json({ error: `services must be an array containing at least one of: ${SERVICE_KEYS.join(', ')}` });
     }
+    // Slug: the readable URL segment (/app/clients/<slug>). Immutable once
+    // created — renaming a company later must not orphan every bookmarked or
+    // shared dashboard link, and the PUT field allowlist excludes it.
+    let slug = slugify(company_name) || 'client';
+    const { data: slugRows } = await supabase.from('clients').select('slug').like('slug', `${slug}%`);
+    const taken = new Set((slugRows || []).map((r) => r.slug));
+    if (taken.has(slug)) {
+      let n = 2;
+      while (taken.has(`${slug}-${n}`)) n++;
+      slug = `${slug}-${n}`;
+    }
     const { data, error } = await supabase.from('clients').insert({
       company_name, contact_name, email, phone,
       services: normalised,
-      logo_url: logo_url || null, status: 'active',
+      logo_url: logo_url || null, status: 'active', slug,
     }).select().single();
     if (error) throw error;
     await audit(profile, 'client.create', 'client', data.id, { company_name });

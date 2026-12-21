@@ -28,7 +28,11 @@ every account originates from an admin invite.
   (migrations 0001/0004/0007) is defense-in-depth against direct anon-key
   PostgREST access.
 - `supabase/migrations/` — authoritative schema, applied in numeric order
-  (0001–0007) via the Supabase CLI or SQL editor.
+  (0001–0008) via the Supabase CLI or SQL editor.
+- Client URLs use readable slugs (`/app/clients/acme-corp/dashboard`, editor
+  at `/app/clients/acme-corp/reports/42/edit`). Slugs are the only URL
+  identifier — numeric ids remain the internal key inside API bodies. Nothing
+  redirects: no pre-slug links were ever shared (migration 0008).
 - `scripts/copy-source.js` — runs as part of `npm run build`; copies the
   source into `dist/_source` so the super-admin-only DevOp portal (`/devop`)
   can browse and download it in production. The `/_source/* → /404` redirect
@@ -59,7 +63,9 @@ every account originates from an admin invite.
    `BOOTSTRAP_SUPER_ADMIN_EMAIL` once (then remove it). The public Supabase
    values also live in `vercel.json` because they are inlined into the client
    bundle by design.
-2. Run migrations 0001–0007 against the Supabase project.
+2. Run migrations 0001–0008 against the Supabase project — immediately
+   before deploying: 0008 makes `slug` NOT NULL, so client creation on the
+   previous code version would fail in the gap between migration and deploy.
 3. Create two **public storage buckets** (Supabase dashboard → Storage →
    New bucket → Public for each): `logos` (client company logos) and
    `report-images` (before/after page-work screenshots). No migration creates

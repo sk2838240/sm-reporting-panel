@@ -50,7 +50,15 @@ function NotificationBell() {
       setUnread(data.unread || 0);
     } catch {}
   }, [clientId]);
-  useEffect(() => { load(); const t = setInterval(load, 30000); return () => clearInterval(t); }, [load]);
+  // Poll only while the tab is visible, and refresh the moment it comes back —
+  // a backgrounded dashboard tab should not fire API calls every 30 seconds.
+  useEffect(() => {
+    load();
+    const t = setInterval(() => { if (!document.hidden) load(); }, 30000);
+    const onVis = () => { if (!document.hidden) load(); };
+    document.addEventListener('visibilitychange', onVis);
+    return () => { clearInterval(t); document.removeEventListener('visibilitychange', onVis); };
+  }, [load]);
   useEffect(() => {
     const onClick = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
     document.addEventListener('mousedown', onClick); return () => document.removeEventListener('mousedown', onClick);

@@ -11,14 +11,17 @@ import ForgotPassword from './pages/ForgotPassword';
 import ResetPassword from './pages/ResetPassword';
 import Privacy from './pages/Privacy';
 import Account from './pages/Account';
-import DevOpPage from './pages/DevOpPage';
-import AdminConsole from './pages/AdminConsole';
-import TeamHome from './pages/TeamHome';
 // Code-split the heaviest pages into separate chunks.
 // The report editor (~120KB of form logic) only loads when an admin opens it.
 const ClientDetail = lazy(() => import('./pages/ClientDetail'));
 const ClientDashboard = lazy(() => import('./pages/ClientDashboard'));
 const ReportEditor = lazy(() => import('./pages/ReportEditor'));
+// The admin console, team home and DevOp portal are split too: clients — the
+// majority of users — never download admin code, and the entry chunk stays
+// small enough that the login page paints fast.
+const AdminConsole = lazy(() => import('./pages/AdminConsole'));
+const TeamHome = lazy(() => import('./pages/TeamHome'));
+const DevOpPage = lazy(() => import('./pages/DevOpPage'));
 function SuspenseFallback() {
     return (<div className='flex items-center justify-center py-20'>
       <FullLoader label='Loading...'/>
@@ -29,9 +32,9 @@ function RoleHome() {
     if (loading)
         return <FullLoader />;
     if (profile?.role === 'super_admin')
-        return <AdminConsole />;
+        return <Suspense fallback={<SuspenseFallback />}><AdminConsole /></Suspense>;
     if (profile?.role === 'team_admin')
-        return <TeamHome />;
+        return <Suspense fallback={<SuspenseFallback />}><TeamHome /></Suspense>;
     if (profile?.role === 'client')
         return (<Suspense fallback={<SuspenseFallback />}>
       <ClientDashboard />
@@ -73,14 +76,14 @@ const router = createBrowserRouter([
     { path: '/reset-password', element: <ResetPassword />, errorElement: routeError },
     { path: '/privacy', element: <Privacy />, errorElement: routeError },
     { path: '/account', element: <ProtectedRoute><Layout><Account /></Layout></ProtectedRoute>, errorElement: routeError },
-    { path: '/devop', element: <ProtectedRoute roles={['super_admin']}><DevOpPage /></ProtectedRoute>, errorElement: routeError },
+    { path: '/devop', element: <ProtectedRoute roles={['super_admin']}><Suspense fallback={<SuspenseFallback />}><DevOpPage /></Suspense></ProtectedRoute>, errorElement: routeError },
     { path: '/app', element: <ProtectedRoute><Layout><RoleHome /></Layout></ProtectedRoute>, errorElement: routeError },
-    { path: '/app/team', element: <ProtectedRoute roles={['super_admin']}><Layout><AdminConsole /></Layout></ProtectedRoute>, errorElement: routeError },
-    { path: '/app/audit', element: <ProtectedRoute roles={['super_admin']}><Layout><AdminConsole /></Layout></ProtectedRoute>, errorElement: routeError },
-    { path: '/app/definitions', element: <ProtectedRoute roles={['super_admin']}><Layout><AdminConsole /></Layout></ProtectedRoute>, errorElement: routeError },
+    { path: '/app/team', element: <ProtectedRoute roles={['super_admin']}><Layout><Suspense fallback={<SuspenseFallback />}><AdminConsole /></Suspense></Layout></ProtectedRoute>, errorElement: routeError },
+    { path: '/app/audit', element: <ProtectedRoute roles={['super_admin']}><Layout><Suspense fallback={<SuspenseFallback />}><AdminConsole /></Suspense></Layout></ProtectedRoute>, errorElement: routeError },
+    { path: '/app/definitions', element: <ProtectedRoute roles={['super_admin']}><Layout><Suspense fallback={<SuspenseFallback />}><AdminConsole /></Suspense></Layout></ProtectedRoute>, errorElement: routeError },
     { path: '/app/clients/:clientId', element: <ProtectedRoute roles={['super_admin', 'team_admin']}><Layout><Suspense fallback={<SuspenseFallback />}><ClientDetail /></Suspense></Layout></ProtectedRoute>, errorElement: routeError },
     { path: '/app/clients/:clientId/dashboard', element: <ProtectedRoute roles={['super_admin', 'team_admin']}><Layout><Suspense fallback={<SuspenseFallback />}><ClientDashboard /></Suspense></Layout></ProtectedRoute>, errorElement: routeError },
-    { path: '/app/reports/:reportId/edit', element: <ProtectedRoute roles={['super_admin', 'team_admin']}><Layout><Suspense fallback={<SuspenseFallback />}><ReportEditor /></Suspense></Layout></ProtectedRoute>, errorElement: routeError },
+    { path: '/app/clients/:clientId/reports/:reportId/edit', element: <ProtectedRoute roles={['super_admin', 'team_admin']}><Layout><Suspense fallback={<SuspenseFallback />}><ReportEditor /></Suspense></Layout></ProtectedRoute>, errorElement: routeError },
     { path: '*', element: <Navigate to='/app' replace />, errorElement: routeError },
 ]);
 
