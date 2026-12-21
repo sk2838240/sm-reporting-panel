@@ -66,6 +66,13 @@ export default withHandler('metric-definitions', async (req, res) => {
     }
 
     // Catalogue mode, used by the admin tab: every override at once.
+    //
+    // Admin roles only: below, customMetricKeys scans the metrics JSONB of
+    // EVERY report of every service with no limit. The single-metric mode
+    // above stays open to all authenticated users — clients need it for the
+    // ⓘ popovers — but clients must not be able to trigger the full scans.
+    if (profile.role === 'client') return res.status(403).json({ error: 'Forbidden' });
+
     const { data, error } = await supabase.from('metric_definitions').select('service, metric_key, definition');
     if (error && !MISSING_TABLE.test(error.message || '')) throw error;
 

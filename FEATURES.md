@@ -3,7 +3,7 @@
 **Project:** `agency-portal-project` — branded "Search Modifiers — Client Reporting"
 **Generated:** 2026-09-23
 
-A complete inventory of what the panel does, bifurcated by access type. Role checks are enforced **server-side** in `api/*` (the authority) and **client-side** by `ProtectedRoute` and per-component conditionals (UX only).
+A complete inventory of what the panel does, bifurcated by access type. Role checks are enforced **server-side** in `server/*` (the authority, dispatched by the single `api/router.js` function) and **client-side** by `ProtectedRoute` and per-component conditionals (UX only).
 
 ---
 
@@ -30,7 +30,7 @@ There is **no open signup**. Every account originates from an admin invite.
 
 ## Route Access
 
-`src/App.js`
+`src/App.jsx`
 
 | Route | Access | Renders |
 |---|---|---|
@@ -38,9 +38,11 @@ There is **no open signup**. Every account originates from an admin invite.
 | `/forgot-password` | Public | Self-service reset request |
 | `/reset-password` | Public | Set new password (from reset email) |
 | `/privacy` | Public | Privacy & data-handling notice |
+| `/account` | Any authenticated | Account page — profile info + self-service password change |
 | `/app` | Any authenticated | Role home — Console / My Clients / Dashboard |
 | `/app/team` | `super_admin` | Admin console, Team tab |
 | `/app/audit` | `super_admin` | Admin console, Audit Log tab |
+| `/app/definitions` | `super_admin` | Admin console, Definitions tab |
 | `/app/clients/:clientId` | `super_admin`, `team_admin` | Client detail + reports + targets |
 | `/app/clients/:clientId/dashboard` | `super_admin`, `team_admin` | Dashboard preview |
 | `/app/reports/:reportId/edit` | `super_admin`, `team_admin` | Report editor |

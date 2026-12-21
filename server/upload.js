@@ -20,21 +20,27 @@ const ALLOWED_TYPES = {
 };
 
 // The stored key is `${Date.now()}-${uuid8}-${base}.${ext}`, so counting by
-// scanning the prefix is not possible; instead the owning admin is recorded in
-// audit_log at upload time, which is the only durable link from file to uploader.
+// scanning the prefix is not possible; instead uploads and deletes are recorded
+// in audit_log, which is the only durable link from file to bucket state.
 // Counts the WHOLE bucket, not one uploader: the quota exists to bound the
 // shared `logos` bucket, and keying it on actor_id let each admin get a fresh
 // allowance, so N admins still filled the bucket N times over. Capped at a
 // generous headroom so the count cannot blow past PostgREST's row limit and
-// silently under-count.
+// silently under-count. Delete rows net out, so removing a logo frees its
+// quota again instead of leaking it forever.
 async function usageFor() {
   const { data } = await supabase.from('audit_log')
-    .select('details').eq('action', 'upload.logo').limit(5000);
-  const rows = (data || []).map((r) => r?.details).filter(Boolean);
-  return {
-    files: rows.length,
-    bytes: rows.reduce((sum, d) => sum + (Number(d.bytes) || 0), 0),
-  };
+    .select('action, details').in('action', ['upload.logo', 'upload.logo_delete']).limit(5000);
+  let files = 0;
+  let bytes = 0;
+  for (const row of data || []) {
+    const d = row?.details;
+    if (!d) continue;
+    const n = Number(d.bytes) || 0;
+    if (row.action === 'upload.logo') { files += 1; bytes += n; }
+    else { files -= 1; bytes -= n; }
+  }
+  return { files: Math.max(files, 0), bytes: Math.max(bytes, 0) };
 }
 
 export default withHandler('upload', async (req, res) => {
@@ -46,6 +52,51 @@ export default withHandler('upload', async (req, res) => {
   // properties of null (reading 'role')" as a 500.
   if (!profile) return res.status(403).json({ error: 'No account profile for this user' });
   if (profile.role === 'client') return res.status(403).json({ error: 'Clients cannot upload' });
+
+  // DELETE removes a stored logo so replaced or abandoned objects stop counting
+  // against the bucket quota. The key is derived from the public URL the client
+  // already holds, and only keys matching the exact naming scheme uploads
+  // produce are accepted — the endpoint cannot be pointed at arbitrary bucket
+  // paths. The original byte size is read back from the upload's audit row so
+  // the quota can net the object out.
+  if (req.method === 'DELETE') {
+    const { url } = req.body || {};
+    if (!url || typeof url !== 'string') return res.status(400).json({ error: 'url required' });
+    const marker = '/object/public/logos/';
+    const idx = url.indexOf(marker);
+    if (idx === -1) return res.status(400).json({ error: 'Not a logos-bucket URL' });
+    let key;
+    try { key = decodeURIComponent(url.slice(idx + marker.length)); } catch { return res.status(400).json({ error: 'Malformed URL' }); }
+    if (!/^[A-Za-z0-9._-]+$/.test(key) || key.includes('..')) {
+      return res.status(400).json({ error: 'Invalid storage key' });
+    }
+    // Gate the delete on evidence. usageFor() counts the bucket from the audit
+    // ledger, and storage remove() succeeds idempotently for keys that do not
+    // exist — so without this gate a repeat DELETE with a fabricated key would
+    // still write an upload.logo_delete row and drive the shared quota counter
+    // toward zero, neutralizing the cap the POST path enforces. Requiring
+    // "an upload row exists AND no delete row yet" nets each real upload out
+    // exactly once, and makes a double-delete (two admins, a retry, two tabs)
+    // a no-op the second time.
+    const { data: ledger, error: ledgerErr } = await supabase.from('audit_log')
+      .select('action, details').eq('entity_id', key)
+      .in('action', ['upload.logo', 'upload.logo_delete'])
+      .order('created_at', { ascending: false });
+    if (ledgerErr) throw ledgerErr;
+    const actions = (ledger || []).map((r) => r.action);
+    if (!actions.includes('upload.logo')) {
+      return res.status(404).json({ error: 'No upload record for this logo' });
+    }
+    if (actions.includes('upload.logo_delete')) {
+      return res.status(404).json({ error: 'This logo was already removed' });
+    }
+    const bytes = Number((ledger || []).find((r) => r.action === 'upload.logo')?.details?.bytes) || 0;
+    const { error } = await supabase.storage.from('logos').remove([key]);
+    if (error) throw error;
+    await audit(profile, 'upload.logo_delete', 'storage', key, { bytes });
+    return res.status(200).json({ ok: true });
+  }
+
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
 
   const { fileName, fileBase64, contentType } = req.body || {};
@@ -71,17 +122,14 @@ export default withHandler('upload', async (req, res) => {
 
   // Quota check happens BEFORE the write, so a rejected upload leaves nothing
   // behind. Counting from audit_log rather than the bucket listing: it avoids a
-  // full storage scan on every request.
-  //
-  // There is NO delete path for stored logos anywhere in the app — "Remove" on
-  // the client form only clears the logo_url column — so the message must not
-  // tell the admin to remove one. It says who to contact instead.
+  // full storage scan on every request. Logos removed through the client form
+  // write an upload.logo_delete row, which nets the space back out.
   const used = await usageFor();
   if (used.files >= MAX_FILES_PER_USER) {
-    return res.status(413).json({ error: `Logo storage limit reached (${MAX_FILES_PER_USER} files). Contact your account manager to have unused logos removed.` });
+    return res.status(413).json({ error: `Logo storage limit reached (${MAX_FILES_PER_USER} files). Remove unused logos from client profiles to free space.` });
   }
   if (used.bytes + buffer.length > MAX_TOTAL_BYTES_PER_USER) {
-    return res.status(413).json({ error: 'Logo storage quota reached. Contact your account manager to have unused logos removed.' });
+    return res.status(413).json({ error: 'Logo storage quota reached. Remove unused logos from client profiles to free space.' });
   }
 
   // Extension comes from the validated MIME type, never from the supplied name.

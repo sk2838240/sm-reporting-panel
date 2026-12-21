@@ -1,5 +1,5 @@
 import supabase from './db-client.js';
-import { withHandler, getProfile, canAccessClient, audit, genPassword, sendEmail, siteOrigin } from './helpers.js';
+import { withHandler, getProfile, canAccessClient, audit, genPassword, sendEmail, siteOrigin, escapeHtml } from './helpers.js';
 
 // Admin-initiated invites. No open signup. Creates the auth user (service-role
 // admin API), the profile row, and an invite record. Sends an invite email via
@@ -78,9 +78,9 @@ export default withHandler('invites', async (req, res) => {
     : `You're invited to join the agency reporting portal`;
   const html = `<div style="font-family:Inter,Arial,sans-serif;max-width:560px;margin:auto">
     <h2 style="color:#4f46e5">You're invited</h2>
-    <p>Hi ${fullName || ''},</p>
-    <p>You've been invited to ${role === 'client' ? (client?.company_name || 'your') + ' ' : ''}the agency reporting portal${role === 'team_admin' ? ' as a team admin' : ''}.</p>
-    <p>Sign in with your email and this temporary password, then change it from your profile:</p>
+    <p>Hi ${escapeHtml(fullName || '')},</p>
+    <p>You've been invited to ${role === 'client' ? escapeHtml(client?.company_name || 'your') + ' ' : ''}the agency reporting portal${role === 'team_admin' ? ' as a team admin' : ''}.</p>
+    <p>Sign in with your email and this temporary password, then change it under <b>Account</b> in the menu:</p>
     <p style="font-family:monospace;background:#f3f4f6;padding:10px;border-radius:8px">${tempPassword}</p>
     <p><a href="${origin}/login" style="background:#4f46e5;color:#fff;padding:10px 16px;border-radius:8px;text-decoration:none">Sign in</a></p>
     <p style="color:#888;font-size:12px">If you didn't expect this invite, you can ignore this email.</p></div>`;

@@ -3,11 +3,9 @@ import { useNavigate, useLocation } from 'react-router-dom';
 import { Users, UserPlus, Search, Pencil, Archive, ArchiveRestore, ScrollText, Mail, UserCog, ChevronRight, Building2, KeyRound, BookOpen } from 'lucide-react';
 import { get, post, put, del } from '../lib/api';
 import { BackButton, Badge, Button, ConfirmDialog, DataTable, EmptyState, Field, FullLoader, InlineEmpty, Input, Modal, SegmentedToggle, Select, useToast } from '../components/ui';
-import { SERVICE_META, SERVICE_ORDER } from '../lib/constants';
+import { SERVICE_META, SERVICE_ORDER, SERVICE_BADGE } from '../lib/constants';
 import MetricDefinitionsTab from '../components/MetricDefinitions';
 import { formatDate } from '../lib/format';
-
-const SERVICE_BADGE = { seo: 'indigo', orm: 'emerald', social: 'amber' };
 
 export default function AdminConsole() {
   const navigate = useNavigate();
@@ -147,14 +145,26 @@ function ClientModal({ client, onClose, onSaved }) {
   // hold a non-array, which would make .includes() and .map() throw on open.
   const [form, setForm] = useState({ company_name: client.company_name || '', contact_name: client.contact_name || '', email: client.email || '', phone: client.phone || '', services: Array.isArray(client.services) && client.services.length ? client.services : ['seo', 'orm', 'social'], logo_url: client.logo_url || '' });
   const [saving, setSaving] = useState(false);
+  // Storage objects to delete once the form save succeeds. A logo replaced or
+  // removed here is no longer referenced by the saved client, but deleting it
+  // immediately would break the live image if the save itself fails — so the
+  // delete fires after success. A logo uploaded in THIS session and then
+  // replaced/removed was never persisted to the row, so that one goes at once.
+  const [pendingLogoDeletes, setPendingLogoDeletes] = useState([]);
+  const trashLogo = (url) => {
+    if (!url) return;
+    if (url === (client.logo_url || '')) setPendingLogoDeletes((p) => (p.includes(url) ? p : [...p, url]));
+    else del('/api/upload', { url }).catch(() => {});
+  };
   const toggleService = (s) => setForm((f) => ({ ...f, services: f.services.includes(s) ? f.services.filter((x) => x !== s) : [...f.services, s] }));
   const onLogo = async (e) => {
     const file = e.target.files?.[0]; if (!file) return;
     if (file.size > 2 * 1024 * 1024) { push('Logo must be 2MB or smaller', 'error'); e.target.value = ''; return; }
     if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(file.type)) { push('Logo must be a PNG, JPG, WebP or GIF', 'error'); e.target.value = ''; return; }
+    const previous = form.logo_url;
     const reader = new FileReader();
     reader.onload = async () => {
-      try { const res = await post('/api/upload', { fileName: file.name, fileBase64: reader.result.split(',')[1], contentType: file.type }); setForm((f) => ({ ...f, logo_url: res.url })); push('Logo uploaded', 'success'); }
+      try { const res = await post('/api/upload', { fileName: file.name, fileBase64: reader.result.split(',')[1], contentType: file.type }); trashLogo(previous); setForm((f) => ({ ...f, logo_url: res.url })); push('Logo uploaded', 'success'); }
       catch (err) { push(err.message, 'error'); }
     };
     reader.readAsDataURL(file);
@@ -168,6 +178,9 @@ function ClientModal({ client, onClose, onSaved }) {
     try {
       if (isCreate) { await post('/api/clients', form); push('Client created', 'success'); }
       else { await put('/api/clients', { id: client.id, ...form }); push('Client updated', 'success'); }
+      // The saved row no longer references these logos — safe to delete now.
+      // Best-effort: a failed delete leaves an orphan object, never a broken save.
+      for (const url of pendingLogoDeletes) del('/api/upload', { url }).catch(() => {});
       onSaved(); onClose();
     } catch (e) { push(e.message, 'error'); }
     setSaving(false);
@@ -187,7 +200,7 @@ function ClientModal({ client, onClose, onSaved }) {
             </div>
             <div className='flex-1'>
               <input type='file' accept='image/png,image/jpeg,image/webp,image/gif' onChange={onLogo} className='text-sm text-slate-500 dark:text-slate-400 file:mr-3 file:rounded-lg file:border-0 file:bg-indigo-50 dark:file:bg-indigo-900/30 file:text-indigo-600 dark:file:text-indigo-400 file:px-4 file:py-2 file:font-semibold file:cursor-pointer' />
-              {form.logo_url && <button onClick={() => setForm({ ...form, logo_url: '' })} className='ml-2 text-xs text-rose-600 font-semibold hover:underline'>Remove</button>}
+              {form.logo_url && <button onClick={() => { trashLogo(form.logo_url); setForm({ ...form, logo_url: '' }); }} className='ml-2 text-xs text-rose-600 font-semibold hover:underline'>Remove</button>}
               <p className='text-xs text-slate-400 mt-1'>PNG, JPG, WebP or GIF. Max 2MB.</p>
             </div>
           </div>
@@ -223,7 +236,7 @@ function AccessModal({ client, team, onClose, onChanged }) {
       try {
         const users = await get(`/api/client-users?clientId=${client.id}`);
         if (users && users.length) {
-          setClientUser({ email: users[0].email, userId: users[0].id, fullName: users[0].full_name });
+          setClientUser({ email: users[0].email, userId: users[0].id, fullName: users[0].full_name, status: users[0].status });
         }
       } catch {}
     })();
@@ -278,6 +291,22 @@ function AccessModal({ client, team, onClose, onChanged }) {
     setResetting(false);
   };
 
+  // Deactivate/reactivate the client login. The server's team actions already
+  // operate on any profile id and are super-admin-only — exactly this modal's
+  // audience (the console is a super-admin surface). Without this, a client
+  // contact who left the company kept a working login forever: the only
+  // in-app lever was a password reset, which does not block access.
+  const setUserStatus = async (action) => {
+    if (!clientUser?.userId) return;
+    try {
+      await put('/api/team', { id: clientUser.userId, action });
+      setClientUser((u) => ({ ...u, status: action === 'deactivate' ? 'inactive' : 'active' }));
+      push(action === 'deactivate'
+        ? 'Client login deactivated — sign-in and dashboard access are blocked immediately'
+        : 'Client login reactivated', 'success');
+    } catch (e) { push(e.message, 'error'); }
+  };
+
   const archiveClient = async () => {
     try {
       await put('/api/clients', { id: client.id, action: 'archive' });
@@ -319,7 +348,10 @@ function AccessModal({ client, team, onClose, onChanged }) {
             <div className='space-y-3'>
               <div className='flex items-center justify-between rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-2'>
                 <div>
-                  <div className='text-sm font-semibold text-slate-800 dark:text-slate-200'>{clientUser?.email || inviteEmail}</div>
+                  <div className='flex items-center gap-2'>
+                    <span className='text-sm font-semibold text-slate-800 dark:text-slate-200'>{clientUser?.email || inviteEmail}</span>
+                    {clientUser?.status === 'inactive' && <Badge color='slate'>deactivated</Badge>}
+                  </div>
                   <div className='text-xs text-slate-400 dark:text-slate-500'>Client login · read-only dashboard access</div>
                 </div>
               </div>
@@ -332,7 +364,11 @@ function AccessModal({ client, team, onClose, onChanged }) {
                 <Button size='sm' variant='outline' disabled={resetting} onClick={() => resetPassword('temp_password')}>
                   <KeyRound className='w-3.5 h-3.5' /> {resetting ? 'Generating...' : 'Generate temp password'}
                 </Button>
+                {clientUser?.userId && (clientUser?.status === 'inactive'
+                  ? <Button size='sm' variant='outline' onClick={() => setUserStatus('reactivate')}>Reactivate login</Button>
+                  : <Button size='sm' variant='outline' onClick={() => setUserStatus('deactivate')}>Deactivate login</Button>)}
               </div>
+              <p className='text-xs text-slate-400 dark:text-slate-500'>Deactivating blocks sign-in and dashboard access immediately; the account, reports and history are kept.</p>
 
               {/* Reset results */}
               {resetResult && resetResult.method === 'send_link' && resetResult.emailSent && (
@@ -438,7 +474,13 @@ function TeamTab() {
     { key: 'actions', label: '', render: (m) => (
       <div className='flex gap-1 justify-end'>
         <button onClick={() => setEditing(m)} className='p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-700 hover:text-slate-700 dark:hover:text-slate-300' title='Edit member'><Pencil className='w-4 h-4' /></button>
-        <button onClick={() => setResetting(m)} className='p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-700 hover:text-indigo-600 dark:hover:text-indigo-400' title='Reset password'><KeyRound className='w-4 h-4' /></button>
+        {/* No reset button on super-admin rows: the server refuses super-admin
+            targets (a compromised admin account must not be able to take over
+            another admin's). Recovery is the forgot-password link on the sign-in
+            page, or scripts/set-password.js. */}
+        {m.role !== 'super_admin' && (
+          <button onClick={() => setResetting(m)} className='p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-700 hover:text-indigo-600 dark:hover:text-indigo-400' title='Reset password'><KeyRound className='w-4 h-4' /></button>
+        )}
         {m.role !== 'super_admin' && (m.status === 'active'
           ? <><button onClick={() => setOffboard(m)} className='px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'>Offboard</button>
             <button

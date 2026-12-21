@@ -1,4 +1,4 @@
-const MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+export const MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
 
 export function fmtNum(v, format) {
   if (v === '' || v === null || v === undefined || isNaN(Number(v))) return '—';

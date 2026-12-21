@@ -25,6 +25,16 @@ export default withHandler('assignments', async (req, res) => {
   if (req.method === 'POST') {
     const { clientId, teamMemberId } = req.body || {};
     if (!clientId || !teamMemberId) return res.status(400).json({ error: 'clientId and teamMemberId required' });
+    // Validate the assignee's role and status, not just existence. The RLS read
+    // policies in 0001_init.sql key purely on client_assignments membership —
+    // no role check — so assigning a client-role or inactive profile here would
+    // let that person read the client's rows straight through PostgREST with
+    // the public anon key, bypassing every API-level check. team.js offboard
+    // already validates its successor the same way; this endpoint did not.
+    const { data: member } = await supabase.from('profiles').select('role, status').eq('id', teamMemberId).maybeSingle();
+    if (!member || member.role === 'client' || member.status !== 'active') {
+      return res.status(400).json({ error: 'Only active team admins or super admins can be assigned to a client.' });
+    }
     const { data: exist } = await supabase.from('client_assignments').select('id').eq('client_id', clientId).eq('team_member_id', teamMemberId).maybeSingle();
     if (exist) return res.status(200).json({ ok: true, exists: true });
     const { data, error } = await supabase.from('client_assignments').insert({ client_id: clientId, team_member_id: teamMemberId }).select().single();

@@ -41,6 +41,17 @@ export default withHandler('clients', async (req, res) => {
     const { single, id, search, service, status, assignee, includeArchived } = req.query;
 
     if (single === '1' && id) {
+      // Client-role callers get a SPECIFIC answer for their own archived
+      // account so the dashboard can render an "Account inactive" state
+      // instead of a generic forbidden toast. canAccessClient denies the same
+      // case on every other endpoint; this only shapes the message on the one
+      // request the dashboard makes first.
+      if (profile.role === 'client' && profile.client_id === Number(id)) {
+        const { data: own } = await supabase.from('clients').select('status').eq('id', id).maybeSingle();
+        if (own?.status === 'archived') {
+          return res.status(403).json({ error: 'This client account has been archived. Contact your agency to restore access.', code: 'client_archived' });
+        }
+      }
       if (!(await canAccessClient(profile, id))) return res.status(403).json({ error: 'Forbidden' });
       const { data: client, error } = await supabase.from('clients').select('*').eq('id', id).maybeSingle();
       if (error) throw error;

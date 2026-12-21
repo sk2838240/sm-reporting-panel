@@ -1,5 +1,5 @@
 import supabase from './db-client.js';
-import { withHandler, getProfile, canAccessClient, audit, sendEmail } from './helpers.js';
+import { withHandler, getProfile, canAccessClient, audit, sendEmail, escapeHtml } from './helpers.js';
 
 // Values the reports table CHECK-constraints allow. Validating in the handler
 // turns a 23514 (whose message names the table and the constraint) into a 400
@@ -75,13 +75,17 @@ async function notifyPublish(report, isRevise) {
   if (client?.email) {
     // sendEmail already degrades gracefully without a Resend key; an in-app
     // notification row is the fallback, which is why email failure is not fatal.
+    // company_name, title and message carry admin-entered values (company name,
+    // period_label, service) — escaped for the HTML body, matching the invites
+    // and reset-password templates. The in-app notification stores the same
+    // strings as plain text, which React renders as text and needs no escaping.
     await sendEmail({
       to: client.email,
       subject: title,
       html: `<div style="font-family:Inter,Arial,sans-serif;max-width:560px;margin:auto">
-        <h2 style="color:#4f46e5">${title}</h2>
-        <p>Hi ${client.company_name},</p>
-        <p>${message} View it in your client portal.</p>
+        <h2 style="color:#4f46e5">${escapeHtml(title)}</h2>
+        <p>Hi ${escapeHtml(client.company_name)},</p>
+        <p>${escapeHtml(message)} View it in your client portal.</p>
         <p style="color:#888;font-size:12px">This is an automated message from your agency reporting portal.</p></div>`,
     });
   }

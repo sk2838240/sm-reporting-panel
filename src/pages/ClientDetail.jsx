@@ -282,7 +282,10 @@ function NewReportModal({ clientId, service, meta, onClose, onCreated }) {
     setSaving(false);
   };
 
-  const years = Array.from({ length: 2035 - 2020 + 1 }, (_, i) => 2020 + i);
+  // Anchored to the current year instead of a fixed 2020–2035 window: the same
+  // 16-year span (6 back, 9 forward) but it never goes stale as time passes.
+  const firstYear = now.getFullYear() - 6;
+  const years = Array.from({ length: 16 }, (_, i) => firstYear + i);
   return (
     <Modal open onClose={onClose} title={`New ${meta.label} report`}
       footer={<><Button variant='outline' onClick={onClose}>Cancel</Button><Button accent={meta.accent} variant='accent' disabled={saving} onClick={create}><RefreshCw className='w-4 h-4' /> {saving ? 'Creating...' : 'Create draft'}</Button></>}>

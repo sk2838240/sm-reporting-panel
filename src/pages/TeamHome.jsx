@@ -3,9 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Search, ChevronRight, Building2, Users } from 'lucide-react';
 import { get } from '../lib/api';
 import { Input, Select, Badge, EmptyState, FullLoader, useToast } from '../components/ui';
-import { SERVICE_META, SERVICE_ORDER } from '../lib/constants';
-
-const SERVICE_BADGE = { seo: 'indigo', orm: 'emerald', social: 'amber' };
+import { SERVICE_META, SERVICE_ORDER, SERVICE_BADGE } from '../lib/constants';
 
 export default function TeamHome() {
   const nav = useNavigate();

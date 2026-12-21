@@ -25,7 +25,7 @@ export default function Login() {
   const submit = async (e) => {
     e.preventDefault();
     setErr('');
-    if (!email || !password) { setErr('Enter your username and password.'); return; }
+    if (!email || !password) { setErr('Enter your email and password.'); return; }
     setLoading(true);
     const { error } = await supabase.auth.signInWithPassword({ email, password });
     setLoading(false);
@@ -63,7 +63,7 @@ export default function Login() {
           <form onSubmit={submit} className='space-y-4'>
             <div className='relative'>
               <User className='absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400' />
-              <Input type='email' placeholder='Username' value={email} onChange={(e) => setEmail(e.target.value)} className='pl-10' autoComplete='email' />
+              <Input type='email' placeholder='Email' value={email} onChange={(e) => setEmail(e.target.value)} className='pl-10' autoComplete='email' />
             </div>
             <div className='relative'>
               <Lock className='absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400' />

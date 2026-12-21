@@ -9,7 +9,7 @@ export default function Privacy() {
     { icon: Mail, title: 'Notifications', body: 'When a new monthly report is published or updated, you receive an in-app notification and (optionally) an email. You can change your password anytime via the “Forgot password?” link on the sign-in page.' },
   ];
   return (
-    <div className='min-h-screen bg-slate-50'>
+    <div className='min-h-screen bg-slate-50 dark:bg-slate-900'>
       <div className='max-w-3xl mx-auto px-6 py-12'>
         <BackButton to='/app' className='mb-6' />
         <div className='flex items-center gap-3 mb-2'>

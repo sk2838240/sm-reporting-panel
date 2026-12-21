@@ -7,9 +7,7 @@ import { useTheme } from '../contexts/ThemeContext';
 import { get, put } from '../lib/api';
 import { Badge } from './ui';
 import { relativeTime } from '../lib/format';
-
-const ROLE_LABEL = { super_admin: 'Super Admin', team_admin: 'Team Admin', client: 'Client' };
-const ROLE_COLOR = { super_admin: 'indigo', team_admin: 'sky', client: 'emerald' };
+import { ROLE_LABEL, ROLE_COLOR } from '../lib/constants';
 
 function NavLinks({ onNavigate }) {
   const { profile } = useAuth();
@@ -159,6 +157,7 @@ export default function Layout({ children }) {
                     <div className='px-3 py-2 border-b border-slate-100 dark:border-slate-700 mb-1'>
                       <Badge color={ROLE_COLOR[profile?.role]}>{ROLE_LABEL[profile?.role]}</Badge>
                     </div>
+                    <button onClick={() => navigate('/account')} className='w-full text-left px-3 py-2 text-sm text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700'>Account</button>
                     <button onClick={() => navigate('/privacy')} className='w-full text-left px-3 py-2 text-sm text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700'>Privacy notice</button>
                     <button onClick={async () => { await signOut(); navigate('/login'); }} className='w-full text-left px-3 py-2 text-sm text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-900/20 flex items-center gap-2'><LogOut className='w-4 h-4' /> Sign out</button>
                   </motion.div>

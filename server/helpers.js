@@ -1,3 +1,4 @@
+import { randomInt } from 'node:crypto';
 import supabase from './db-client.js';
 
 // CORS. The SPA is served from the same origin as these functions, so in the
@@ -68,15 +69,23 @@ export async function getProfile(req) {
   return { user, profile };
 }
 
-export function requireRole(profile, roles) {
-  return !!profile && roles.includes(profile.role);
-}
-
 export async function canAccessClient(profile, clientId) {
   if (!profile) return false;
   const cid = Number(clientId);
   if (profile.role === 'super_admin') return true;
-  if (profile.role === 'client') return profile.client_id === cid;
+  if (profile.role === 'client') {
+    if (profile.client_id !== cid) return false;
+    // Archived clients keep their login row but lose dashboard access — the
+    // admin console's archive flow promises exactly that. Enforcing it here
+    // makes every canAccessClient-gated endpoint (clients single, reports,
+    // targets, annotations, notifications) deny an archived client together.
+    // A missing row keeps the previous permissive answer: the handler's own
+    // lookup decides what renders, and this check must not turn a data issue
+    // into a lockout.
+    const { data: clientRow } = await supabase
+      .from('clients').select('status').eq('id', cid).maybeSingle();
+    return clientRow ? clientRow.status !== 'archived' : true;
+  }
   if (profile.role === 'team_admin') {
     const { data } = await supabase
       .from('client_assignments').select('id')
@@ -131,6 +140,11 @@ export async function captureError() {
 
 // Generates a password with at least one lowercase, uppercase, digit and
 // symbol, all drawn from the random stream (no fixed, guessable suffix).
+//
+// crypto.randomInt, NOT Math.random: V8's PRNG (xorshift128+) is predictable
+// from a handful of observed outputs, and these passwords travel through
+// invite/reset emails — an attacker who gathered samples could forecast
+// future ones. randomInt is rejection-sampled and unbiased.
 export function genPassword(len = 14) {
   const lower = 'abcdefghijkmnopqrstuvwxyz';
   const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -138,13 +152,13 @@ export function genPassword(len = 14) {
   const symbols = '!@#$%^&*';
   const all = lower + upper + digits + symbols;
 
-  const pick = (set) => set[Math.floor(Math.random() * set.length)];
+  const pick = (set) => set[randomInt(set.length)];
   const out = [pick(lower), pick(upper), pick(digits), pick(symbols)];
   while (out.length < len) out.push(pick(all));
 
   // Shuffle so the guaranteed characters aren't always in the same positions.
   for (let i = out.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
+    const j = randomInt(i + 1);
     [out[i], out[j]] = [out[j], out[i]];
   }
   return out.join('');
@@ -178,6 +192,16 @@ export function siteOrigin(req) {
     if (host) return `${proto}://${host}`;
   }
   return '';
+}
+
+// Escapes user-controlled values before they are interpolated into email HTML.
+// full_name and company_name are admin-entered; unescaped, a team admin could
+// put markup or phishing content into an email that arrives from the agency's
+// own sender address.
+export function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, (c) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  }[c]));
 }
 
 // Transactional email via Resend. Requires RESEND_API_KEY (server-side secret).

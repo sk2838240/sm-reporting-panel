@@ -10,7 +10,7 @@ import { KeywordStatusView } from '../components/KeywordStatus';
 import { MetricInfo } from '../components/MetricInfo';
 import { serviceIcon } from '../lib/service-icons';
 import { SERVICE_META, SERVICE_ORDER, NOTE_SECTIONS } from '../lib/constants';
-import { fmtNum, fmtRaw, fmtPct, shortPeriod, formatDate, parseLocalDate } from '../lib/format';
+import { MONTHS, fmtNum, fmtRaw, fmtPct, shortPeriod, formatDate, parseLocalDate } from '../lib/format';
 import { getValue, momDelta, yoyDelta, trailingAvg, vsTarget, compare, rangeAggregate } from '../lib/comparisons';
 
 const MODES = [
@@ -44,6 +44,9 @@ export default function ClientDashboard() {
   const [loading, setLoading] = useState(true);
   const [custom, setCustom] = useState({ aStart: '', aEnd: '', bStart: '', bEnd: '' });
   const [selectedReportId, setSelectedReportId] = useState(null);
+  // Set when the server reports this client account has been archived, so the
+  // page can explain why instead of showing a generic failure toast.
+  const [archivedBlocked, setArchivedBlocked] = useState(false);
 
   const load = useCallback(async () => {
     if (!clientId) { setLoading(false); return; }
@@ -75,7 +78,12 @@ export default function ClientDashboard() {
       const urlReportId = reportIdFromUrl ? Number(reportIdFromUrl) : null;
       const isValidReport = urlReportId && pub.some(r => r.id === urlReportId);
       setSelectedReportId(isValidReport ? urlReportId : (pub.length ? pub[pub.length - 1].id : null));
-    } catch (e) { push(e.message, 'error'); }
+    } catch (e) {
+      // The server answers an archived client account with a specific code
+      // (clients.js single path); anything else is a genuine failure.
+      if (e.body?.code === 'client_archived') setArchivedBlocked(true);
+      else push(e.message, 'error');
+    }
     setLoading(false);
   }, [clientId, service, setSearchParams, reportIdFromUrl, role, push]);
 
@@ -112,6 +120,7 @@ export default function ClientDashboard() {
   }, [mode, custom, series]);
 
   if (loading) return <FullLoader label='Loading dashboard...' />;
+  if (archivedBlocked) return <EmptyState icon={Building2} title='Account inactive' message='Your agency has archived this client account, so the reporting dashboard is no longer available. Contact your agency to restore access.' />;
   if (!client) return <EmptyState icon={Building2} title='No client linked' message='Your account is not linked to a client yet. Contact your agency.' />;
   // A non-array `services` (legacy or hand-edited row) would pass the old
   // optional-chain check — a non-empty string has a truthy .length — and then
@@ -367,12 +376,16 @@ export default function ClientDashboard() {
               </div>
             )}
 
-            {/* Lists */}
-            {(meta.lists || []).filter((l) => show('list_' + l.key)).length > 0 && (
-              <div style={{ order: getOrder('list_backlinks') }} className='mb-6'>
-                <ListsSection meta={meta} series={series} listPeriod={selectedReport?.period_start} visibleLists={vis} />
+            {/* Lists — each list is its own section with its own order slot,
+                mirroring the editor's per-list draggable ids (list_<key>). The
+                old single block shared one hardcoded 'list_backlinks' slot, so
+                reordering lists — or moving them relative to other sections —
+                in the editor was ignored here. */}
+            {(meta.lists || []).filter((l) => show('list_' + l.key)).map((l) => (
+              <div key={l.key} style={{ order: getOrder('list_' + l.key) }} className='mb-6'>
+                <ListSection series={series} listPeriod={selectedReport?.period_start} list={l} />
               </div>
-            )}
+            ))}
 
             {/* Additional Inputs (annotations) */}
             {show('annotations') && annotations.filter(a => a.period_start === selectedReport?.period_start).length > 0 && (
@@ -582,15 +595,16 @@ function BreakdownTable({ meta, series, categoryFilter, title, subtitle }) {
   );
 }
 
-function ListsSection({ meta, series, listPeriod, visibleLists = {} }) {
+// One list per section. The caller renders each visible list in its own order
+// slot (the editor gives every list a draggable id, list_<key>); this used to
+// be a two-column grid of all lists sharing a single hardcoded order slot.
+// The `list: l` alias keeps the rendering body below identical to the old
+// grouped version.
+function ListSection({ series, listPeriod, list: l }) {
   const periodReport = series.find((r) => r.period_start === listPeriod) || series[series.length - 1];
-  const visibleListsArr = (meta.lists || []).filter((l) => visibleLists['list_' + l.key] !== false);
+  const rows = (periodReport?.lists?.[l.key] || []);
   return (
-    <div className='grid lg:grid-cols-2 gap-4'>
-      {visibleListsArr.map((l) => {
-        const rows = (periodReport?.lists?.[l.key] || []);
-        return (
-          <div key={l.key} className='card-surface p-5'>
+    <div className='card-surface p-5'>
             <div className='flex items-center justify-between mb-3'>
               <h3 className='text-[15px] font-semibold text-slate-900 dark:text-slate-100'>{l.label}</h3>
             </div>
@@ -605,7 +619,25 @@ function ListsSection({ meta, series, listPeriod, visibleLists = {} }) {
                 ) : l.key === 'top_posts' ? (
                   rows.map((r, i) => <div key={i} className='rounded-lg border border-slate-100 dark:border-slate-700 p-2.5'><div className='flex justify-between text-xs'><span className='font-semibold text-slate-700 dark:text-slate-300'>{r.platform} · {r.type}</span><span className='text-slate-400 dark:text-slate-500'>{formatDate(r.date)}</span></div>{r.caption && <p className='text-xs text-slate-600 dark:text-slate-400 mt-1 line-clamp-2'>{r.caption}</p>}<div className='flex gap-3 text-[11px] text-slate-400 dark:text-slate-500 mt-1'><span>❤ {fmtRaw(r.likes)}</span><span>💬 {fmtRaw(r.comments)}</span><span>👁 {fmtRaw(r.reach)}</span></div></div>)
                 ) : l.key === 'published_pages' ? (
-                  rows.map((r, i) => <div key={i} className='rounded-lg border border-slate-100 dark:border-slate-700 p-2.5'><div className='flex justify-between text-xs'><a href={r.live_link || '#'} target='_blank' rel='noopener noreferrer' className='font-semibold text-indigo-600 dark:text-indigo-400 hover:underline truncate'>{r.blog_title || r.live_link || '—'}</a><span className='text-slate-400 dark:text-slate-500 shrink-0'>{formatDate(r.published_date)}</span></div><div className='flex items-center gap-2 text-[11px] text-slate-400 dark:text-slate-500 mt-1'>{r.type && <span className='inline-flex items-center gap-1 rounded-md bg-slate-100 dark:bg-slate-700 px-1.5 py-0.5 font-medium'>{r.type}</span>}{r.note && <span className='truncate'>{r.note}</span>}</div></div>)
+                  rows.map((r, i) => {
+                    // Scheme guard: only http(s) URLs become clickable. This
+                    // column is free text, so a `javascript:` URI stored by a
+                    // compromised team admin would otherwise execute in the
+                    // client's browser on click. Non-link values render as text.
+                    const link = String(r.live_link || '');
+                    const isLink = /^https?:\/\//i.test(link);
+                    return (
+                      <div key={i} className='rounded-lg border border-slate-100 dark:border-slate-700 p-2.5'>
+                        <div className='flex justify-between text-xs'>
+                          {isLink
+                            ? <a href={link} target='_blank' rel='noopener noreferrer' className='font-semibold text-indigo-600 dark:text-indigo-400 hover:underline truncate'>{r.blog_title || link || '—'}</a>
+                            : <span className='font-semibold text-slate-700 dark:text-slate-300 truncate'>{r.blog_title || link || '—'}</span>}
+                          <span className='text-slate-400 dark:text-slate-500 shrink-0'>{formatDate(r.published_date)}</span>
+                        </div>
+                        <div className='flex items-center gap-2 text-[11px] text-slate-400 dark:text-slate-500 mt-1'>{r.type && <span className='inline-flex items-center gap-1 rounded-md bg-slate-100 dark:bg-slate-700 px-1.5 py-0.5 font-medium'>{r.type}</span>}{r.note && <span className='truncate'>{r.note}</span>}</div>
+                      </div>
+                    );
+                  })
                 ) : l.key === 'ga_top_pages' || l.key === 'ga_demographics' ? (
                   /* GA4 tables — driven straight off the column definitions so
                      both share one renderer. */
@@ -636,16 +668,11 @@ function ListsSection({ meta, series, listPeriod, visibleLists = {} }) {
                 )}
               </div>
             )}
-          </div>
-        );
-      })}
     </div>
   );
 }
 
 function AchievementsSection({ series, accent }) {
-  const MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
-
   const periodsWithAchievements = series.filter(r => (r.achievements || []).some(a => a && a.trim()));
   const years = [...new Set(series.map(r => parseLocalDate(r.period_start).getFullYear()))].filter(Number.isFinite).sort();
 

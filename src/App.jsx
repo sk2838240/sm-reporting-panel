@@ -10,6 +10,7 @@ import Login from './pages/Login';
 import ForgotPassword from './pages/ForgotPassword';
 import ResetPassword from './pages/ResetPassword';
 import Privacy from './pages/Privacy';
+import Account from './pages/Account';
 import DevOpPage from './pages/DevOpPage';
 import AdminConsole from './pages/AdminConsole';
 import TeamHome from './pages/TeamHome';
@@ -71,6 +72,7 @@ const router = createBrowserRouter([
     { path: '/forgot-password', element: <ForgotPassword />, errorElement: routeError },
     { path: '/reset-password', element: <ResetPassword />, errorElement: routeError },
     { path: '/privacy', element: <Privacy />, errorElement: routeError },
+    { path: '/account', element: <ProtectedRoute><Layout><Account /></Layout></ProtectedRoute>, errorElement: routeError },
     { path: '/devop', element: <ProtectedRoute roles={['super_admin']}><DevOpPage /></ProtectedRoute>, errorElement: routeError },
     { path: '/app', element: <ProtectedRoute><Layout><RoleHome /></Layout></ProtectedRoute>, errorElement: routeError },
     { path: '/app/team', element: <ProtectedRoute roles={['super_admin']}><Layout><AdminConsole /></Layout></ProtectedRoute>, errorElement: routeError },

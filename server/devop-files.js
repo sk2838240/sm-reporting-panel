@@ -177,7 +177,14 @@ export default withHandler('devop-files', async (req, res) => {
       'root': files.filter(f => !f.path.includes('/')),
       'config': files.filter(f => ['tsconfig.json','tsconfig.app.json','tsconfig.node.json','vite.config.js','eslint.config.js','package.json'].includes(f.path)),
     };
-    const tree = files.map(f => ({ path: f.path, size: 0 }));
+    // Real sizes, not the old hardcoded 0. A file deleted between the walk and
+    // the stat degrades to 0 rather than failing the whole listing.
+    const tree = [];
+    for (const f of files) {
+      let size = 0;
+      try { size = (await fs.stat(f.abs)).size; } catch {}
+      tree.push({ path: f.path, size });
+    }
     return res.status(200).json({ files: tree, categories, total: files.length });
   }
 

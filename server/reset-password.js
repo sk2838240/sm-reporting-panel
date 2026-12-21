@@ -1,5 +1,5 @@
 import supabase from './db-client.js';
-import { withHandler, getProfile, audit, genPassword, sendEmail, siteOrigin } from './helpers.js';
+import { withHandler, getProfile, audit, genPassword, sendEmail, siteOrigin, escapeHtml } from './helpers.js';
 
 // Super admin can reset a client or team member's password.
 // Two modes:
@@ -19,6 +19,15 @@ export default withHandler('reset-password', async (req, res) => {
   // Look up the target user's profile + email
   const { data: targetProfile, error: profErr } = await supabase.from('profiles').select('id, email, full_name, role, client_id').eq('id', userId).maybeSingle();
   if (profErr || !targetProfile) return res.status(404).json({ error: 'User not found' });
+
+  // Super-admin passwords cannot be reset through the console. A compromised
+  // super-admin account could otherwise take over every other admin's account
+  // by resetting its password. Recovery paths for a locked-out super admin:
+  // the self-service "Forgot password" link on the sign-in page, or
+  // scripts/set-password.js run with the service-role key.
+  if (targetProfile.role === 'super_admin') {
+    return res.status(403).json({ error: 'Super admin passwords cannot be reset here. Use the forgot-password link on the sign-in page, or scripts/set-password.js in an emergency.' });
+  }
 
   const origin = siteOrigin(req);
   // An origin is only required to BUILD A LINK. The temp_password path below
@@ -58,7 +67,7 @@ export default withHandler('reset-password', async (req, res) => {
         subject: 'Your dashboard password has been reset',
         html: `<div style="font-family:Inter,Arial,sans-serif;max-width:560px;margin:auto">
           <h2 style="color:#4f46e5">Password reset</h2>
-          <p>Hi ${targetProfile.full_name || ''},</p>
+          <p>Hi ${escapeHtml(targetProfile.full_name || '')},</p>
           <p>Your dashboard password has been reset by an administrator. Sign in with your email and this new temporary password:</p>
           <p style="font-family:monospace;background:#f3f4f6;padding:10px;border-radius:8px">${tempPassword}</p>
           ${origin ? `<p><a href="${origin}/login" style="background:#4f46e5;color:#fff;padding:10px 16px;border-radius:8px;text-decoration:none">Sign in</a></p>` : ''}</div>`,
@@ -96,7 +105,7 @@ export default withHandler('reset-password', async (req, res) => {
     subject: 'Your dashboard password has been reset',
     html: `<div style="font-family:Inter,Arial,sans-serif;max-width:560px;margin:auto">
       <h2 style="color:#4f46e5">Password reset</h2>
-      <p>Hi ${targetProfile.full_name || ''},</p>
+      <p>Hi ${escapeHtml(targetProfile.full_name || '')},</p>
       <p>Your dashboard password has been reset by an administrator. Sign in with your email and this new temporary password:</p>
       <p style="font-family:monospace;background:#f3f4f6;padding:10px;border-radius:8px">${tempPassword}</p>
       ${origin ? `<p><a href="${origin}/login" style="background:#4f46e5;color:#fff;padding:10px 16px;border-radius:8px;text-decoration:none">Sign in</a></p>` : ''}

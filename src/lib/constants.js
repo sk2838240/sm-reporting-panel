@@ -121,6 +121,16 @@ export const SERVICE_META = {
 
 export const SERVICE_ORDER = ['seo', 'orm', 'social'];
 
+// Badge colour per service. Was defined identically in TeamHome and
+// AdminConsole — one map so the same service never renders a different colour
+// on two pages.
+export const SERVICE_BADGE = { seo: 'indigo', orm: 'emerald', social: 'amber' };
+
+// Role display labels/colours. Was defined in Layout.jsx; the Account page
+// shows the same badge, so it lives here rather than being duplicated.
+export const ROLE_LABEL = { super_admin: 'Super Admin', team_admin: 'Team Admin', client: 'Client' };
+export const ROLE_COLOR = { super_admin: 'indigo', team_admin: 'sky', client: 'emerald' };
+
 export function coreKeys(service) { return (SERVICE_META[service]?.coreMetrics || []).map(m => m.key); }
 export function isCore(service, key) { return coreKeys(service).includes(key); }
 

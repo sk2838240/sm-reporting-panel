@@ -31,7 +31,7 @@ export default withHandler('devop-db', async (req, res) => {
   const tables = [
     'profiles', 'clients', 'client_assignments', 'invites',
     'reports', 'report_revisions', 'targets', 'notifications',
-    'audit_log', 'error_log', 'annotations',
+    'audit_log', 'error_log', 'annotations', 'metric_definitions',
   ];
 
   const schema = {};

@@ -115,6 +115,12 @@ export default function DevOpPage() {
     f.path.toLowerCase().includes(search.toLowerCase())
   );
 
+  // Counted from the actual file list. Was a hardcoded 5, which went stale the
+  // moment migrations 0006/0007 landed.
+  const migrationCount = (fileList.files || []).filter(
+    (f) => f.path.startsWith('supabase/migrations/') && f.path.endsWith('.sql')
+  ).length;
+
   const fileIcon = (path) => {
     if (path.endsWith('.js') || path.endsWith('.jsx') || path.endsWith('.ts') || path.endsWith('.tsx')) return <FileCode className='w-4 h-4 text-amber-500' />;
     if (path.endsWith('.json')) return <FileJson className='w-4 h-4 text-emerald-500' />;
@@ -160,7 +166,7 @@ export default function DevOpPage() {
               </div>
               <div>
                 <h2 className='text-lg font-bold'>Download Complete Project</h2>
-                <p className='text-sm text-white/80'>All {fileList.total || 65} source files in a single ZIP — ready to share with your team.</p>
+                <p className='text-sm text-white/80'>All {fileList.total || 0} source files in a single ZIP — ready to share with your team.</p>
               </div>
             </div>
             <button onClick={downloadAll} disabled={downloading}
@@ -259,7 +265,7 @@ export default function DevOpPage() {
                 <div className='grid sm:grid-cols-2 lg:grid-cols-4 gap-3 mb-2'>
                   <StatCard label='Tables' value={dbData.tables?.length || 0} color='#6366f1' />
                   <StatCard label='Total Rows' value={Object.values(dbData.rowCounts || {}).reduce((a, b) => a + b, 0)} color='#10b981' />
-                  <StatCard label='Migrations' value={5} color='#0ea5e9' />
+                  <StatCard label='Migrations' value={migrationCount} color='#0ea5e9' />
                   <StatCard label='API Routes' value={fileList.categories?.api?.length || 0} color='#f59e0b' />
                 </div>
 
