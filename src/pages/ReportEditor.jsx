@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useParams, useNavigate, useSearchParams, useBlocker } from 'react-router-dom';
-import { Plus, Trash2, Send, Undo2, Sparkles, Tag, ListChecks, Save as SaveIcon, AlertTriangle, MessageSquarePlus, Search, Columns, CheckSquare } from 'lucide-react';
+import { Plus, Trash2, Send, Undo2, Sparkles, Tag, ListChecks, Save as SaveIcon, AlertTriangle, MessageSquarePlus, Search, Columns, CheckSquare, Images } from 'lucide-react';
 import { get, put, del, post } from '../lib/api';
 import { BackButton, Badge, Button, ConfirmDialog, Field, FullLoader, IconButton, InlineEmpty, Input, Modal, SegmentedControl, SectionCard, Select, useToast } from '../components/ui';
 import { KeywordRankingEditor } from '../components/KeywordRanking';
@@ -12,6 +12,12 @@ import { MetricInfo } from '../components/MetricInfo';
 import { ServiceIcon } from '../lib/service-icons';
 import { SERVICE_META, NOTE_SECTIONS } from '../lib/constants';
 import { useAuth } from '../contexts/AuthContext';
+
+// Fixed technical-SEO activities offered as quick checkboxes inside the
+// On-Page Tasks Performed section. Ticking one adds the matching task row;
+// un-ticking removes it, so the client report only lists activities actually
+// performed. Free-text rows below cover everything else.
+const TECH_SEO_PRESETS = ['Meta Tags Optimization', 'Schema Tags Addition', '404 Error Detection'];
 
 function cleanVal(v) { if (v === '' || v === null || v === undefined) return null; const n = Number(v); return isNaN(n) ? v : n; }
 function cleanObj(o) {
@@ -108,9 +114,16 @@ export default function ReportEditor() {
   const [keywordStatus, setKeywordStatus] = useState([]);
   const [sectionVisibility, setSectionVisibility] = useState({});
   const [workDone, setWorkDone] = useState([]);
+  // On-Page Tasks "Other" quick-add input. Deliberately NOT part of
+  // currentDraft: it is transient keystrokes, and once added the text lives
+  // in a workDone row, which IS tracked.
+  const [otherTask, setOtherTask] = useState('');
+  // Page Creation & Optimization rows: { url, before, after, note } where
+  // before/after are public screenshot URLs uploaded via /api/upload.
+  const [pageUpdates, setPageUpdates] = useState([]);
   const [sectionOrder, setSectionOrder] = useState([]);
   const [gaMetrics, setGaMetrics] = useState([]);
-  const [gaMetricsTitle, setGaMetricsTitle] = useState('GA Metrics');
+  const [gaMetricsTitle, setGaMetricsTitle] = useState('Google Analytics (GA4)');
   // Five free-form sections, keyed by id so they share one piece of state.
   const [notes, setNotes] = useState(blankNotes);
 
@@ -128,11 +141,11 @@ export default function ReportEditor() {
   const currentDraft = useMemo(
     () => JSON.stringify([
       coreValues, custom, breakdown, backlinkBreakdown, lists, achievements,
-      keywordRankings, keywordStatus, sectionVisibility, workDone, sectionOrder,
+      keywordRankings, keywordStatus, sectionVisibility, workDone, pageUpdates, sectionOrder,
       gaMetrics, gaMetricsTitle, notes,
     ]),
     [coreValues, custom, breakdown, backlinkBreakdown, lists, achievements,
-     keywordRankings, keywordStatus, sectionVisibility, workDone, sectionOrder,
+     keywordRankings, keywordStatus, sectionVisibility, workDone, pageUpdates, sectionOrder,
      gaMetrics, gaMetricsTitle, notes]
   );
   // Not dirty until a baseline exists, otherwise the empty initial form reads
@@ -262,9 +275,10 @@ export default function ReportEditor() {
         setKeywordStatus(rep.lists?.keyword_status || []);
         setSectionVisibility(rep.lists?._section_visibility || {});
         setWorkDone(rep.lists?.work_done || []);
+        setPageUpdates((rep.lists?.page_updates || []).map((r) => ({ ...r })));
         setSectionOrder(rep.lists?._section_order || []);
         setGaMetrics(rep.lists?.ga_metrics || []);
-        setGaMetricsTitle(rep.lists?.ga_metrics_title || 'GA Metrics');
+        setGaMetricsTitle(rep.lists?.ga_metrics_title || 'Google Analytics (GA4)');
         setNotes(notesFromReport(rep.lists));
         if (meta.hasPlatforms && !activePlatform) setSearchParams(prev => { const n = new URLSearchParams(prev); n.set('platform', meta.platforms[0].key); return n; }, { replace: true });
         try { const anns = await get(`/api/annotations?clientId=${rep.client_id}&service=${rep.service}`); setAnnotations(anns || []); } catch {}
@@ -296,6 +310,15 @@ export default function ReportEditor() {
       setAnnInput('');
       push('Input added', 'success');
     } catch (e) { push(e.message, 'error'); }
+  };
+
+  // "Other technical SEO activities": adds a free-text task marked done,
+  // matching the preset checkboxes. The Enter key in the input calls this too.
+  const addOtherTask = () => {
+    const t = otherTask.trim();
+    if (!t) return;
+    setWorkDone((w) => (w.some((x) => x.text === t) ? w : [...w, { text: t, done: true }]));
+    setOtherTask('');
   };
 
   const buildPayload = () => {
@@ -332,7 +355,7 @@ export default function ReportEditor() {
         });
       });
     }
-    return { metrics: cleanObj(metrics), breakdowns: cleanObj(breakdowns), lists: { ...lists, keyword_rankings: keywordRankings, keyword_status: keywordStatus, work_done: workDone, ga_metrics: gaMetrics, ga_metrics_title: gaMetricsTitle, ...notesToPayload(notes), _section_visibility: sectionVisibility, _section_order: sectionOrder }, achievements };
+    return { metrics: cleanObj(metrics), breakdowns: cleanObj(breakdowns), lists: { ...lists, keyword_rankings: keywordRankings, keyword_status: keywordStatus, work_done: workDone, page_updates: pageUpdates, ga_metrics: gaMetrics, ga_metrics_title: gaMetricsTitle, ...notesToPayload(notes), _section_visibility: sectionVisibility, _section_order: sectionOrder }, achievements };
   };
 
   const doSave = async (action, note) => {
@@ -376,7 +399,7 @@ export default function ReportEditor() {
   const defaultSections = useMemo(() => {
     if (!reportService) return [];
     if (reportService === 'seo') {
-      return ['workDone', 'coreMetrics', 'gaMetrics', 'list_ga_top_pages', 'list_ga_demographics', 'customMetrics', 'breakdown', 'keywordRankings', 'list_backlinks', 'list_published_pages', 'achievements', 'notes', 'notes2', 'notes3', 'notes4', 'notes5', 'annotations'];
+      return ['workDone', 'pageUpdates', 'coreMetrics', 'gaMetrics', 'list_ga_top_pages', 'list_ga_demographics', 'customMetrics', 'breakdown', 'keywordRankings', 'list_backlinks', 'list_published_pages', 'achievements', 'notes', 'notes2', 'notes3', 'notes4', 'notes5', 'annotations'];
     }
     if (reportService === 'orm') {
       return ['coreMetrics', 'customMetrics', 'breakdown', 'backlinkActivity', 'list_brand_keywords', 'list_reviews', 'list_backlinks', 'keywordStatus', 'achievements', 'notes', 'notes2', 'notes3', 'notes4', 'notes5', 'annotations'];
@@ -446,13 +469,40 @@ export default function ReportEditor() {
 
       {/* All sections in a flex container — CSS order controls position */}
       <div className='flex flex-col gap-0'>
-      {/* Work Done — SEO only */}
+      {/* On-Page Tasks Performed — SEO only. Renamed from "Work Done":
+          backlink counts are reported separately (Backlink Activity /
+          Backlinks Placed), so this section is explicitly on-page + technical
+          work. The draggable id stays 'workDone' — saved reports carry
+          _section_order/_section_visibility entries under that id. */}
       {report.service === 'seo' && (
-        <DraggableSection id='workDone' label='Work Done' onReorder={handleReorder} accent={accent} order={getSectionOrder('workDone')}>
-        <SectionCard title='Work Done' subtitle='Tasks completed this month. Tick the checkbox when done.' icon={CheckSquare} accent={accent}
+        <DraggableSection id='workDone' label='On-Page Tasks Performed' onReorder={handleReorder} accent={accent} order={getSectionOrder('workDone')}>
+        <SectionCard title='On-Page Tasks Performed' subtitle='On-page and technical tasks performed this month. Backlink counts are reported separately under Backlink Activity.' icon={CheckSquare} accent={accent}
           actions={<><SectionToggle visible={sectionVisibility.workDone} onChange={(v) => setSectionVisibility((s) => ({ ...s, workDone: v }))} accent={accent} /><Button size='sm' variant='outline' onClick={() => setWorkDone((w) => [...w, { text: '', done: false }])}><Plus className='w-3.5 h-3.5' /> Add task</Button></>} className={`mb-6 ${sectionVisibility.workDone === false ? 'opacity-50' : ''}`}>
+          {/* Technical SEO quick checks — ticking adds the matching task row
+              (marked done), un-ticking removes it, so the client report only
+              lists activities actually performed. */}
+          <div className='mb-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 p-3'>
+            <div className='text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wide mb-2'>Technical SEO activities</div>
+            <div className='flex flex-wrap gap-x-5 gap-y-2'>
+              {TECH_SEO_PRESETS.map((p) => (
+                <label key={p} className='inline-flex items-center gap-2 text-sm text-slate-700 dark:text-slate-300 cursor-pointer'>
+                  <input type='checkbox' checked={workDone.some((w) => w.text === p)}
+                    onChange={(e) => setWorkDone((w) => (e.target.checked
+                      ? (w.some((x) => x.text === p) ? w : [...w, { text: p, done: true }])
+                      : w.filter((x) => x.text !== p)))}
+                    className='w-4 h-4 rounded accent-emerald-600' />
+                  {p}
+                </label>
+              ))}
+            </div>
+            <div className='flex items-center gap-2 mt-3'>
+              <Input value={otherTask} onChange={(e) => setOtherTask(e.target.value)} placeholder='Other technical SEO activities…' className='flex-1'
+                onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addOtherTask(); } }} />
+              <Button size='sm' variant='outline' onClick={addOtherTask}><Plus className='w-3.5 h-3.5' /> Add</Button>
+            </div>
+          </div>
           <div className='space-y-2'>
-            {workDone.length === 0 && <InlineEmpty>No tasks yet. Add what was done this month.</InlineEmpty>}
+            {workDone.length === 0 && <InlineEmpty>No tasks yet. Tick the technical SEO activities above or add what was done this month.</InlineEmpty>}
             {workDone.map((item, i) => (
               <div key={i} className='flex items-center gap-2'>
                 <Input value={item.text || ''} onChange={(e) => setWorkDone((w) => w.map((x, j) => (j === i ? { ...x, text: e.target.value } : x)))} placeholder='e.g. Published 3 blog articles on DR-50+ sites' />
@@ -467,9 +517,41 @@ export default function ReportEditor() {
         </DraggableSection>
       )}
 
-      {/* Core metrics */}
-      <DraggableSection id='coreMetrics' label='Core metrics' onReorder={handleReorder} accent={accent} order={getSectionOrder('coreMetrics')}>
-      <SectionCard title='Core metrics' subtitle='Fixed fields for clean, comparable charts.' icon={Sparkles} accent={accent} className={`mb-6 ${sectionVisibility.coreMetrics === false ? 'opacity-50' : ''}`}
+      {/* Page Creation & Optimization — SEO only. New pages created or
+          existing pages optimized this month, each with the page URL and
+          optional before/after screenshots. Rows live in lists.page_updates;
+          the server persists `lists` as a plain object, so no schema change. */}
+      {report.service === 'seo' && (
+        <DraggableSection id='pageUpdates' label='Page creation & optimization' onReorder={handleReorder} accent={accent} order={getSectionOrder('pageUpdates')}>
+        <SectionCard title='Page Creation & Optimization' subtitle='New pages created or existing pages optimized this month — add the page URL and before/after screenshots.' icon={Images} accent={accent}
+          actions={<><SectionToggle visible={sectionVisibility.pageUpdates} onChange={(v) => setSectionVisibility((s) => ({ ...s, pageUpdates: v }))} accent={accent} /><Button size='sm' variant='outline' onClick={() => setPageUpdates((p) => [...p, { url: '', before: '', after: '', note: '' }])}><Plus className='w-3.5 h-3.5' /> Add page</Button></>} className={`mb-6 ${sectionVisibility.pageUpdates === false ? 'opacity-50' : ''}`}>
+          <div className='space-y-3'>
+            {pageUpdates.length === 0 && <InlineEmpty>No pages yet. Add a page you created or optimized this month.</InlineEmpty>}
+            {pageUpdates.map((row, i) => (
+              <div key={i} className='rounded-xl border border-slate-200 dark:border-slate-700 p-3'>
+                <div className='flex items-center gap-2 mb-2'>
+                  <Input value={row.url || ''} onChange={(e) => setPageUpdates((p) => p.map((x, j) => (j === i ? { ...x, url: e.target.value } : x)))} placeholder='Page URL (e.g. https://site.com/new-page)' className='flex-1' />
+                  <IconButton label='Remove page' tone='danger' onClick={() => setPageUpdates((p) => p.filter((_, j) => j !== i))}>
+                    <Trash2 className='w-4 h-4' />
+                  </IconButton>
+                </div>
+                <div className='grid sm:grid-cols-2 gap-3 mb-2'>
+                  <ScreenshotField label='Before' url={row.before} onChange={(u) => setPageUpdates((p) => p.map((x, j) => (j === i ? { ...x, before: u } : x)))} />
+                  <ScreenshotField label='After' url={row.after} onChange={(u) => setPageUpdates((p) => p.map((x, j) => (j === i ? { ...x, after: u } : x)))} />
+                </div>
+                <Input value={row.note || ''} onChange={(e) => setPageUpdates((p) => p.map((x, j) => (j === i ? { ...x, note: e.target.value } : x)))} placeholder='What changed on this page (optional)' />
+              </div>
+            ))}
+          </div>
+        </SectionCard>
+        </DraggableSection>
+      )}
+
+      {/* Core metrics — labelled per service: for SEO these are strictly
+          Google Search Console figures (Google Analytics lives in its own
+          section below), so the generic "Core metrics" name was misleading. */}
+      <DraggableSection id='coreMetrics' label={report.service === 'seo' ? 'Google Search Console' : 'Core metrics'} onReorder={handleReorder} accent={accent} order={getSectionOrder('coreMetrics')}>
+      <SectionCard title={report.service === 'seo' ? 'Google Search Console' : 'Core metrics'} subtitle={report.service === 'seo' ? 'Search performance figures from Google Search Console.' : 'Fixed fields for clean, comparable charts.'} icon={Sparkles} accent={accent} className={`mb-6 ${sectionVisibility.coreMetrics === false ? 'opacity-50' : ''}`}
         actions={<SectionToggle visible={sectionVisibility.coreMetrics} onChange={(v) => setSectionVisibility((s) => ({ ...s, coreMetrics: v }))} accent={accent} />}>
         {meta.hasPlatforms ? (
           <div>
@@ -502,14 +584,15 @@ export default function ReportEditor() {
       </SectionCard>
       </DraggableSection>
 
-      {/* GA Metrics — SEO only, editable name+value pairs with editable title */}
+      {/* Google Analytics (GA4) metrics — SEO only, editable name+value pairs
+          with an editable section title (default "Google Analytics (GA4)") */}
       {meta.gaMetrics && (
-        <DraggableSection id='gaMetrics' label='GA metrics' onReorder={handleReorder} accent={accent} order={getSectionOrder('gaMetrics')}>
+        <DraggableSection id='gaMetrics' label='Google Analytics' onReorder={handleReorder} accent={accent} order={getSectionOrder('gaMetrics')}>
         <SectionCard title={gaMetricsTitle} subtitle='Google Analytics metrics — add your own fields below.' icon={Sparkles} accent={accent} className={`mb-6 ${sectionVisibility.gaMetrics === false ? 'opacity-50' : ''}`}
           actions={<><SectionToggle visible={sectionVisibility.gaMetrics} onChange={(v) => setSectionVisibility((s) => ({ ...s, gaMetrics: v }))} accent={accent} /><Button size='sm' variant='outline' onClick={() => setGaMetrics((g) => [...g, { name: '', value: '' }])}><Plus className='w-3.5 h-3.5' /> Add metric</Button></>}>
           <div className='space-y-3'>
             {/* Editable title */}
-            <Field label='Section title'><Input value={gaMetricsTitle} onChange={(e) => setGaMetricsTitle(e.target.value)} placeholder='GA Metrics' className='font-semibold' /></Field>
+            <Field label='Section title'><Input value={gaMetricsTitle} onChange={(e) => setGaMetricsTitle(e.target.value)} placeholder='Google Analytics (GA4)' className='font-semibold' /></Field>
             {gaMetrics.length === 0 && <InlineEmpty>No GA metrics yet. Add your own fields below.</InlineEmpty>}
             {gaMetrics.map((item, i) => (
               <div key={i} className='grid grid-cols-[1fr_140px_auto] gap-2'>
@@ -749,6 +832,52 @@ export default function ReportEditor() {
             nav(`/app/clients/${report.client_id}`);
           } catch (e) { push(e.message, 'error'); }
         }} />
+    </div>
+  );
+}
+
+// Before/after screenshot field for a Page Creation & Optimization row.
+// Uploads go to /api/upload with kind 'screenshot' (report-images bucket,
+// 5MB, png/jpeg/webp). Clearing a field removes the reference only — the
+// stored object stays until quota cleanup; the server's ledger-gated DELETE
+// (/api/upload) can remove it when that matters.
+function ScreenshotField({ label, url, onChange }) {
+  const { push } = useToast();
+  const [uploading, setUploading] = useState(false);
+  const onFile = (e) => {
+    const file = e.target.files?.[0]; if (!file) return;
+    e.target.value = ''; // allow re-picking the same file after an error
+    if (file.size > 5 * 1024 * 1024) { push('Screenshot must be 5MB or smaller', 'error'); return; }
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) { push('Screenshot must be a PNG, JPG or WebP', 'error'); return; }
+    const reader = new FileReader();
+    reader.onload = async () => {
+      setUploading(true);
+      try {
+        const res = await post('/api/upload', { fileName: file.name, fileBase64: reader.result.split(',')[1], contentType: file.type, kind: 'screenshot' });
+        onChange(res.url);
+        push('Screenshot uploaded', 'success');
+      } catch (err) { push(err.message, 'error'); }
+      setUploading(false);
+    };
+    reader.readAsDataURL(file);
+  };
+  return (
+    <div>
+      <div className='flex items-center justify-between mb-1'>
+        <span className='text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wide'>{label}</span>
+        <label className={`text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline ${uploading ? 'opacity-50 pointer-events-none' : 'cursor-pointer'}`}>
+          {uploading ? 'Uploading…' : url ? 'Replace' : 'Upload'}
+          <input type='file' accept='image/png,image/jpeg,image/webp' onChange={onFile} className='hidden' disabled={uploading} />
+        </label>
+      </div>
+      {url ? (
+        <div className='relative rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800'>
+          <img src={url} alt={`${label} screenshot`} className='w-full h-32 object-contain' loading='lazy' />
+          <button type='button' onClick={() => onChange('')} className='absolute top-1 right-1 rounded-md bg-white/90 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-700 px-2 py-0.5 text-[10px] font-semibold text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-900/30' title='Remove this screenshot'>Clear</button>
+        </div>
+      ) : (
+        <div className='rounded-lg border border-dashed border-slate-300 dark:border-slate-600 h-32 flex items-center justify-center text-xs text-slate-400 dark:text-slate-500'>No screenshot</div>
+      )}
     </div>
   );
 }

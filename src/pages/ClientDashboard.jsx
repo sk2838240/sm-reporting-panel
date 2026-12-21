@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
-import { Download, TrendingUp, Target, CalendarRange, Activity, Sparkles, ChevronDown, Building2, Crosshair, CheckSquare, MessageSquarePlus } from 'lucide-react';
+import { Download, TrendingUp, Target, CalendarRange, Activity, Sparkles, ChevronDown, Building2, Crosshair, CheckSquare, MessageSquarePlus, Images } from 'lucide-react';
 import { get } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import { FullLoader, EmptyState, useToast, BackButton, Badge, SegmentedControl, InlineEmpty } from '../components/ui';
@@ -146,6 +146,30 @@ export default function ClientDashboard() {
         : Object.keys(selectedReport.metrics || {}).filter((k) => !meta.coreMetrics.some((m) => m.key === k)))
     : [];
 
+  // Metric cards render ONLY for figures actually entered for the selected
+  // report. An unfilled metric used to show an empty "—" card (the reported
+  // "0 metrics" boxes — e.g. a custom "GMB Posting" row saved without a
+  // value), and a whole section used to render even when nothing was filled.
+  // getValue returns null for '', null, undefined and non-numerics, so an
+  // entered 0 still counts as data and keeps its card.
+  const visibleCorePlatforms = meta.hasPlatforms
+    ? meta.platforms.map((p) => ({ platform: p, metrics: meta.coreMetrics.filter((m) => getValue(selectedReport, m.key, p.key) !== null) })).filter((b) => b.metrics.length > 0)
+    : [];
+  const visibleCoreFlat = meta.hasPlatforms ? [] : meta.coreMetrics.filter((m) => getValue(selectedReport, m.key, null) !== null);
+  const coreHasCards = meta.hasPlatforms ? visibleCorePlatforms.length > 0 : visibleCoreFlat.length > 0;
+
+  // Custom ("Additional") metrics: same rule, applied to the non-core keys
+  // collected above. For platform services the check runs per platform bucket.
+  const visibleCustomPlatforms = meta.hasPlatforms
+    ? (meta.platforms || []).map((p) => ({ platform: p, keys: customMetricKeys.filter((k) => getValue(selectedReport, k, p.key) !== null) })).filter((b) => b.keys.length > 0)
+    : [];
+  const visibleCustomFlat = meta.hasPlatforms ? [] : customMetricKeys.filter((k) => getValue(selectedReport, k, null) !== null);
+  const customHasCards = meta.hasPlatforms ? visibleCustomPlatforms.length > 0 : visibleCustomFlat.length > 0;
+
+  // GA metrics rows with a name AND an entered figure. A named row with an
+  // empty value used to render an empty "—" card inside the GA section.
+  const gaRows = (selectedReport?.lists?.ga_metrics || []).filter((m) => m.name && m.value !== '' && m.value !== null && m.value !== undefined && !isNaN(Number(m.value)));
+
   // Free-form sections (agency-authored heading + bullet points). Empty ones
   // are dropped so a blank section never renders on the client dashboard.
   const notes = NOTE_SECTIONS.map((s) => ({
@@ -258,11 +282,12 @@ export default function ClientDashboard() {
 
           {/* All sections in a flex container — order controlled by admin's drag-and-drop */}
           <div className='flex flex-col'>
-            {/* Work Done — SEO only */}
+            {/* On-Page Tasks Performed — SEO only (renamed from "Work Done";
+                the stored id stays work_done for saved reports) */}
             {service === "seo" && show("workDone") && (selectedReport?.lists?.work_done || []).length > 0 && (
               <div style={{ order: getOrder('workDone') }} className='mb-6'>
                 <div className='card-surface p-5'>
-                  <h3 className='text-[15px] font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2 mb-3'><CheckSquare className='w-4 h-4' style={{ color: meta.accent }} /> Work Done</h3>
+                  <h3 className='text-[15px] font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2 mb-3'><CheckSquare className='w-4 h-4' style={{ color: meta.accent }} /> On-Page Tasks Performed</h3>
                   <ul className='space-y-2'>
                     {(selectedReport?.lists?.work_done || []).map((item, i) => (
                       <li key={i} className='flex items-center gap-2 text-sm text-slate-700 dark:text-slate-300'>
@@ -278,43 +303,32 @@ export default function ClientDashboard() {
               </div>
             )}
 
-            {/* Core metrics */}
-            {show('coreMetrics') && (
-              <div style={{ order: getOrder('coreMetrics') }} className='mb-6'>
-                {meta.hasPlatforms ? (
-                  <div>
-                    {meta.platforms.map((p) => (
-                      <div key={p.key} className='mb-5'>
-                        <div className='flex items-center gap-2 mb-3'>
-                          <span className='w-3 h-3 rounded-full' style={{ background: p.color }} />
-                          <span className='text-sm font-bold text-slate-700 dark:text-slate-300'>{p.label}</span>
-                        </div>
-                        <div className='grid sm:grid-cols-2 lg:grid-cols-4 gap-4'>
-                          {meta.coreMetrics.map((m) => <MetricCard key={`${p.key}-${m.key}`} meta={meta} metric={m} platform={p} series={series} latest={selectedReport} prev={prev} mode={mode} targets={visibleTargets} customSets={customSets} annotations={annotations} selectedIndex={selectedIndex} />)}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <div className='grid sm:grid-cols-2 lg:grid-cols-3 gap-4'>
-                    {meta.coreMetrics.map((m) => <MetricCard key={m.key} meta={meta} metric={m} platform={null} series={series} latest={selectedReport} prev={prev} mode={mode} targets={visibleTargets} customSets={customSets} annotations={annotations} selectedIndex={selectedIndex} />)}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* GA Metrics — SEO only */}
-            {service === 'seo' && show('gaMetrics') && (selectedReport?.lists?.ga_metrics || []).length > 0 && (
-              <div style={{ order: getOrder('gaMetrics') }} className='mb-6'>
+            {/* Page Creation & Optimization — SEO only. Each row shows the
+                page URL (scheme-guarded, like published-page links) with
+                before/after screenshots and an optional note. */}
+            {service === 'seo' && show('pageUpdates') && (selectedReport?.lists?.page_updates || []).length > 0 && (
+              <div style={{ order: getOrder('pageUpdates') }} className='mb-6'>
                 <div className='card-surface p-5'>
-                  <h3 className='text-[15px] font-semibold text-slate-900 dark:text-slate-100 mb-3'>{selectedReport?.lists?.ga_metrics_title || 'GA Metrics'}</h3>
-                  <div className='grid sm:grid-cols-2 lg:grid-cols-4 gap-4'>
-                    {(selectedReport.lists.ga_metrics || []).filter(m => m.name).map((m, i) => {
-                      const val = m.value === '' || m.value === null || m.value === undefined ? null : Number(m.value);
+                  <h3 className='text-[15px] font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2 mb-3'><Images className='w-4 h-4' style={{ color: meta.accent }} /> Page Creation & Optimization</h3>
+                  <div className='space-y-4'>
+                    {(selectedReport?.lists?.page_updates || []).map((row, i) => {
+                      const link = String(row?.url || '');
+                      const isLink = /^https?:\/\//i.test(link);
+                      const shot = (src, alt) => (/^https?:\/\//i.test(String(src || ''))
+                        ? <img src={src} alt={alt} className='w-full h-40 object-contain rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800' loading='lazy' />
+                        : null);
                       return (
-                        <div key={i} className='rounded-2xl bg-slate-50 dark:bg-slate-700/40 border border-slate-200 dark:border-slate-600 p-4'>
-                          <div className='text-xs font-semibold text-slate-500 dark:text-slate-400 capitalize'>{m.name.replace(/_/g, ' ')}</div>
-                          <div className='text-2xl font-bold text-slate-900 dark:text-slate-100 mt-1'>{val === null ? '—' : val.toLocaleString()}</div>
+                        <div key={i} className='rounded-xl border border-slate-100 dark:border-slate-700 p-3'>
+                          {isLink
+                            ? <a href={link} target='_blank' rel='noopener noreferrer' className='text-sm font-semibold text-indigo-600 dark:text-indigo-400 hover:underline break-all'>{link}</a>
+                            : <span className='text-sm font-semibold text-slate-700 dark:text-slate-300 break-all'>{link || '—'}</span>}
+                          {(row?.before || row?.after) && (
+                            <div className='grid sm:grid-cols-2 gap-3 mt-2'>
+                              {row?.before && <figure><figcaption className='text-[11px] font-semibold text-slate-400 dark:text-slate-500 uppercase tracking-wide mb-1'>Before</figcaption>{shot(row.before, 'Before screenshot')}</figure>}
+                              {row?.after && <figure><figcaption className='text-[11px] font-semibold text-slate-400 dark:text-slate-500 uppercase tracking-wide mb-1'>After</figcaption>{shot(row.after, 'After screenshot')}</figure>}
+                            </div>
+                          )}
+                          {row?.note && <p className='text-xs text-slate-500 dark:text-slate-400 mt-2'>{row.note}</p>}
                         </div>
                       );
                     })}
@@ -323,21 +337,70 @@ export default function ClientDashboard() {
               </div>
             )}
 
-            {/* Custom metrics */}
-            {show('customMetrics') && customMetricKeys.length > 0 && (
+            {/* Core metrics — only cards with an entered figure render; the
+                section hides entirely when nothing is filled. SEO's core
+                metrics are Google Search Console figures and get an explicit
+                heading so the GSC / GA split is visible to the client. */}
+            {show('coreMetrics') && coreHasCards && (
+              <div style={{ order: getOrder('coreMetrics') }} className='mb-6'>
+                {meta.hasPlatforms ? (
+                  <div>
+                    {visibleCorePlatforms.map(({ platform: p, metrics }) => (
+                      <div key={p.key} className='mb-5'>
+                        <div className='flex items-center gap-2 mb-3'>
+                          <span className='w-3 h-3 rounded-full' style={{ background: p.color }} />
+                          <span className='text-sm font-bold text-slate-700 dark:text-slate-300'>{p.label}</span>
+                        </div>
+                        <div className='grid sm:grid-cols-2 lg:grid-cols-4 gap-4'>
+                          {metrics.map((m) => <MetricCard key={`${p.key}-${m.key}`} meta={meta} metric={m} platform={p} series={series} latest={selectedReport} prev={prev} mode={mode} targets={visibleTargets} customSets={customSets} annotations={annotations} selectedIndex={selectedIndex} />)}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div>
+                    {service === 'seo' && <div className='text-sm font-bold text-slate-700 dark:text-slate-300 mb-3'>Google Search Console</div>}
+                    <div className='grid sm:grid-cols-2 lg:grid-cols-3 gap-4'>
+                      {visibleCoreFlat.map((m) => <MetricCard key={m.key} meta={meta} metric={m} platform={null} series={series} latest={selectedReport} prev={prev} mode={mode} targets={visibleTargets} customSets={customSets} annotations={annotations} selectedIndex={selectedIndex} />)}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Google Analytics metrics — SEO only. Only rows with an entered
+                figure render; the section hides entirely when none do. */}
+            {service === 'seo' && show('gaMetrics') && gaRows.length > 0 && (
+              <div style={{ order: getOrder('gaMetrics') }} className='mb-6'>
+                <div className='card-surface p-5'>
+                  <h3 className='text-[15px] font-semibold text-slate-900 dark:text-slate-100 mb-3'>{selectedReport?.lists?.ga_metrics_title || 'Google Analytics (GA4)'}</h3>
+                  <div className='grid sm:grid-cols-2 lg:grid-cols-4 gap-4'>
+                    {gaRows.map((m, i) => (
+                      <div key={i} className='rounded-2xl bg-slate-50 dark:bg-slate-700/40 border border-slate-200 dark:border-slate-600 p-4'>
+                        <div className='text-xs font-semibold text-slate-500 dark:text-slate-400 capitalize'>{m.name.replace(/_/g, ' ')}</div>
+                        <div className='text-2xl font-bold text-slate-900 dark:text-slate-100 mt-1'>{Number(m.value).toLocaleString()}</div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Additional (custom) metrics — only cards with an entered
+                figure render; the box hides entirely when none do. */}
+            {show('customMetrics') && customHasCards && (
               <div style={{ order: getOrder('customMetrics') }} className='mb-6'>
                 <div className='card-surface p-5'>
                   <h3 className='text-[15px] font-semibold text-slate-900 dark:text-slate-100 mb-3'>Additional Metrics</h3>
                   <div className='grid sm:grid-cols-2 lg:grid-cols-4 gap-4'>
                     {meta.hasPlatforms
-                      ? (meta.platforms || []).flatMap((p) => customMetricKeys
-                        .filter((k) => k in (selectedReport.metrics?.[p.key] || {}))
+                      ? visibleCustomPlatforms.flatMap(({ platform: p, keys }) => keys
                         .map((key) => {
                           const val = getValue(selectedReport, key, p.key);
                           const prevVal = prev ? getValue(prev, key, p.key) : null;
                           return <CustomMetricCard key={p.key + ':' + key} label={`${p.label} · ${key}`} value={val} delta={compare(val, prevVal, false)} accent={p.color || meta.accent} format={meta.coreMetrics[0]?.format} series={series} metricKey={key} platform={p.key} annotations={annotations} />;
                         }))
-                      : customMetricKeys.map((key) => {
+                      : visibleCustomFlat.map((key) => {
                         const val = getValue(selectedReport, key, null);
                         const prevVal = prev ? getValue(prev, key, null) : null;
                         const d = compare(val, prevVal, false);

@@ -60,9 +60,10 @@ every account originates from an admin invite.
    values also live in `vercel.json` because they are inlined into the client
    bundle by design.
 2. Run migrations 0001–0007 against the Supabase project.
-3. Create a **public storage bucket named `logos`** (Supabase dashboard →
-   Storage → New bucket → Public). No migration creates it; without it every
-   client-logo upload and removal fails at runtime.
+3. Create two **public storage buckets** (Supabase dashboard → Storage →
+   New bucket → Public for each): `logos` (client company logos) and
+   `report-images` (before/after page-work screenshots). No migration creates
+   them; without them the respective uploads fail at runtime.
 4. In the Supabase dashboard → **Authentication → URL Configuration**, set the
    Site URL to the production origin and add it to **Redirect URLs** (plus
    `http://localhost:5173` for development). Password-reset emails only carry

@@ -209,9 +209,10 @@ The same editor drives three service types, each with its own schema (`src/lib/c
 
 | Section | SEO | ORM | Social |
 |---|:--:|:--:|:--:|
-| Core metrics | Clicks, Impressions, Avg. ranking | Avg. rating, Total reviews | Followers, Reach, Engagement rate, Impressions (per platform) |
-| Work Done checklist | ✅ | — | — |
-| GA metrics (editable name/value) | ✅ | — | — |
+| Core metrics — labelled **"Google Search Console"** for SEO | Clicks, Impressions, Avg. ranking | Avg. rating, Total reviews | Followers, Reach, Engagement rate, Impressions (per platform) |
+| On-Page Tasks Performed checklist (technical-SEO quick checkboxes + free-text tasks) | ✅ | — | — |
+| Page Creation & Optimization (page URL + before/after screenshots + note) | ✅ | — | — |
+| Google Analytics (GA4) metrics (editable name/value + editable title) | ✅ | — | — |
 | Custom metrics | ✅ | ✅ | ✅ |
 | Breakdown | Backlink activity | Reviews submitted + Backlink activity | Posts by type (per platform) |
 | Keyword Ranking Tracker | ✅ | — | — |
