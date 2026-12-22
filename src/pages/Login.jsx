@@ -36,16 +36,20 @@ export default function Login() {
 
   return (
     <div className='min-h-screen grid lg:grid-cols-2'>
-      <div className='hidden lg:flex flex-col justify-between p-12 bg-gradient-to-br from-indigo-600 via-violet-600 to-purple-700 text-white relative overflow-hidden'>
+      <div className='hidden lg:flex flex-col p-12 bg-gradient-to-br from-indigo-600 via-violet-600 to-purple-700 text-white relative overflow-hidden'>
         <div className='absolute -top-24 -right-24 w-96 h-96 rounded-full bg-white/10 blur-2xl' />
         <div className='absolute bottom-0 left-0 w-full h-64 bg-black/10' />
-        <div className='relative'>
-          <div className='flex items-center gap-3'>
+        {/* Brand block stays anchored at the top while the headline block is
+            vertically centred in the panel — the same vertical position as
+            the sign-in card opposite it. (Was justify-between, which pushed
+            the headline to the bottom, well below the form.) */}
+        <div className='absolute top-12 left-12 right-12'>
+          <div className='relative flex items-center gap-3'>
             <div className='flex h-11 w-11 items-center justify-center rounded-2xl bg-white/15 backdrop-blur'><ShieldCheck className='w-6 h-6' /></div>
             <div><div className='text-lg font-bold'>Search Modifiers</div><div className='text-xs text-white/70'>Client Reporting Suite</div></div>
           </div>
         </div>
-        <div className='relative space-y-4 max-w-md'>
+        <div className='relative flex-1 flex flex-col justify-center space-y-4 max-w-md'>
           <h1 className='text-4xl font-bold leading-tight'>Check SEO, ORM, PR, & Social Media reports from one place.</h1>
           <p className='text-white/80 text-lg'>Manage your reports with ease, check the latest updates, track progress, compare results, and download detailed reports anytime, all from one convenient client portal.</p>
         </div>
