@@ -39,9 +39,9 @@ export default function ClientDetail() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      // `clientId` is the URL param — a slug or a numeric id; the server
-      // resolves either and returns the row, whose numeric `id` is what every
-      // subsequent API call must use.
+      // `clientId` is the URL param — the client's slug. The server resolves
+      // it and returns the row, whose numeric `id` is what every subsequent
+      // API call must use.
       const c = await get(`/api/clients?single=1&id=${encodeURIComponent(clientId)}`);
       setClient(c);
       setObjectives(Array.isArray(c.objectives) ? c.objectives : []);

@@ -56,9 +56,10 @@ export default function ClientDashboard() {
     if (!clientId) { setLoading(false); return; }
     setLoading(true);
     try {
-      // `clientId` is the URL param (or the signed-in profile's client_id) —
-      // a slug or a numeric id; the server resolves either and returns the
-      // row, whose numeric `id` is what every subsequent API call must use.
+      // `clientId` is the URL param (an admin preview) or the signed-in
+      // client's own slug from /api/me. The server resolves the slug and
+      // returns the row, whose numeric `id` is what every subsequent API
+      // call must use.
       const c = await get(`/api/clients?single=1&id=${encodeURIComponent(clientId)}`);
       setClient(c);
       // An empty array is truthy, so `|| SERVICE_ORDER` did not catch it and
