@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { useParams, useNavigate, useSearchParams, useBlocker } from 'react-router-dom';
 import { Plus, Trash2, Send, Undo2, Sparkles, Tag, ListChecks, Save as SaveIcon, AlertTriangle, MessageSquarePlus, Search, Columns, CheckSquare, Images } from 'lucide-react';
 import { get, put, del, post } from '../lib/api';
@@ -197,16 +197,23 @@ export default function ReportEditor() {
     setFormReady(false);
   }, [formReady, currentDraft]);
 
+  // Latest-request-wins guard, same rationale as ClientDetail/ClientDashboard:
+  // navigating between two report ids reuses this component, and a slow
+  // earlier load resolving last would overwrite the newer report's state.
+  const loadSeq = useRef(0);
   useEffect(() => {
+    const seq = ++loadSeq.current;
     (async () => {
       try {
         const rep = await get(`/api/reports?single=1&id=${reportId}`);
+        if (loadSeq.current !== seq) return;
         setReport(rep);
         const meta = SERVICE_META[rep.service];
         // The client resolves by the URL's slug segment — the route is nested under
         // /app/clients/:clientId. rep.client_id stays the numeric FK for the
         // data queries below (structure, annotations, payloads).
         const c = await get(`/api/clients?single=1&id=${encodeURIComponent(clientId)}`);
+        if (loadSeq.current !== seq) return;
         setClient(c);
         let mRaw = rep.metrics || {}, bRaw = rep.breakdowns || {};
         const isEmpty = Object.keys(mRaw).length === 0 && Object.keys(bRaw).length === 0;
@@ -229,6 +236,7 @@ export default function ReportEditor() {
         let structureSections = {};
         if (rep.status === 'draft' && isEmpty) {
           const st = await loadStructure();
+          if (loadSeq.current !== seq) return;
           if (st) {
             mRaw = applyStructureMetrics(st, meta, mRaw);
             bRaw = applyStructureBreakdown(st, meta, bRaw);
@@ -282,6 +290,7 @@ export default function ReportEditor() {
         });
         if (rep.status === 'draft' && isEmpty && !meta.hasPlatforms) {
           const st = await loadStructure();
+          if (loadSeq.current !== seq) return;
           if (st?.brandKeywords?.length && (!rep.lists?.brand_keywords || rep.lists.brand_keywords.length === 0)) {
             initLists.brand_keywords = st.brandKeywords.map((k) => ({ keyword: k.keyword, position: '', asset: '' }));
           }
@@ -292,6 +301,7 @@ export default function ReportEditor() {
         let krInit = rep.lists?.keyword_rankings || [];
         if (rep.status === 'draft' && krInit.length === 0 && !meta.hasPlatforms) {
           const st = await loadStructure();
+          if (loadSeq.current !== seq) return;
           if (st?.rankingKeywords?.length) {
             krInit = st.rankingKeywords.map(k => ({ keyword: k.keyword, position: '' }));
           }
@@ -306,13 +316,13 @@ export default function ReportEditor() {
         setGaMetricsTitle(rep.lists?.ga_metrics_title || 'Google Analytics (GA4)');
         setNotes(notesFromReport(rep.lists));
         if (meta.hasPlatforms && !activePlatform) setSearchParams(prev => { const n = new URLSearchParams(prev); n.set('platform', meta.platforms[0].key); return n; }, { replace: true });
-        try { const anns = await get(`/api/annotations?clientId=${rep.client_id}&service=${rep.service}`); setAnnotations(anns || []); } catch {}
+        try { const anns = await get(`/api/annotations?clientId=${rep.client_id}&service=${rep.service}`); if (loadSeq.current === seq) setAnnotations(anns || []); } catch {}
         // Everything is now seeded. The setState calls above batch into one
         // render, so currentDraft is still empty here — signal the effect below
         // to take the baseline once the seeded values exist.
-        setFormReady(true);
-      } catch (e) { push(e.message, 'error'); }
-      setLoading(false);
+        if (loadSeq.current === seq) setFormReady(true);
+      } catch (e) { if (loadSeq.current === seq) push(e.message, 'error'); }
+      if (loadSeq.current === seq) setLoading(false);
     })();
     // Loads once per report id. activePlatform/push/setSearchParams are read as
     // the mount-time values on purpose — re-running this would refetch the whole

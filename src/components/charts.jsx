@@ -1,36 +1,7 @@
 import { useState, useRef, useId, useLayoutEffect } from 'react';
 import { StickyNote } from 'lucide-react';
 import { fmtRaw } from '../lib/format';
-
-/* Nice y-axis ticks: a rounded step (1/2/2.5/5 × 10^n) covering [min, max].
-   The old chart padded min/max by 8% and cut them into 4 equal slices, so
-   every tick label was an arbitrary number like 1,234.5678. */
-function niceScale(min, max, count = 4) {
-  if (!(max > min)) {
-    const c = min || 0;
-    return { min: c - 1, max: c + 1, ticks: [c - 1, c, c + 1] };
-  }
-  const rawStep = (max - min) / count;
-  const mag = Math.pow(10, Math.floor(Math.log10(rawStep)));
-  const norm = rawStep / mag;
-  const step = (norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 2.5 ? 2.5 : norm <= 5 ? 5 : 10) * mag;
-  const lo = Math.floor(min / step) * step;
-  const hi = Math.ceil(max / step) * step;
-  const n = Math.max(1, Math.round((hi - lo) / step));
-  // toPrecision(12) scrubs float accumulation (0.30000000000000004).
-  const ticks = Array.from({ length: n + 1 }, (_, i) => Number((lo + i * step).toPrecision(12)));
-  return { min: lo, max: hi, ticks };
-}
-
-// Compact tick labels: abbreviate large magnitudes (12.3K / 1.2M) so they can
-// never overflow the left pad; everything else goes through the metric's own
-// formatter, so % metrics keep their % on the axis.
-function tickLabel(v, valueFmt) {
-  if (Math.abs(v) >= 10000) {
-    return new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(v);
-  }
-  return valueFmt(v);
-}
+import { niceScale, tickLabel } from '../lib/chart-scale';
 
 /* TrendChart: responsive SVG line chart with optional trailing-average, target
    overlays, and annotation markers pinned to specific periods.
@@ -69,7 +40,10 @@ export function TrendChart({ data, color = '#6366f1', target = null, trailing = 
     return () => ro.disconnect();
   }, []);
 
-  const W = width || 640; // fallback for a hidden / zero-width container
+  // No pixel-width fallback: the svg renders only once measured (below), so a
+  // hidden container shows an inert box instead of a 640px-wide chart that
+  // would overflow the layout.
+  const W = width;
   const H = height;
 
   const vals = [];
@@ -136,7 +110,7 @@ export function TrendChart({ data, color = '#6366f1', target = null, trailing = 
         <div className='flex items-center justify-center text-sm text-slate-400 dark:text-slate-500' style={{ height }}>
           {data && data.length ? 'No numeric data yet.' : 'No trend data yet.'}
         </div>
-      ) : (
+      ) : width > 0 ? (
         // width/height attributes equal the viewBox: rendered 1:1, no scaling,
         // no preserveAspectRatio games.
         <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} className='block' role='img' aria-label={ariaLabel}>
@@ -210,6 +184,8 @@ export function TrendChart({ data, color = '#6366f1', target = null, trailing = 
             <line x1={xFor(hover)} y1={pad.t} x2={xFor(hover)} y2={pad.t + innerH} stroke={color} strokeWidth='1' strokeDasharray='3 3' opacity='0.4' />
           )}
         </svg>
+      ) : (
+        <div style={{ height: H }} aria-hidden='true' />
       )}
 
       {/* Hover tooltip for data point */}

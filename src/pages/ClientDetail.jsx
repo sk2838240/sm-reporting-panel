@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { Plus, Pencil, Trash2, Send, Undo2, RefreshCw, Target, Building2, Calendar, Flag, Eye, Crosshair, Save, ExternalLink } from 'lucide-react';
 import { get, post, put, del } from '../lib/api';
@@ -19,10 +19,14 @@ export default function ClientDetail() {
   const service = searchParams.get('service') || 'orm';
   const [reports, setReports] = useState([]);
   const [targets, setTargets] = useState([]);
-  // Which service the current `targets` batch was fetched for. `targets` is a
-  // single slot shared across service tabs, so without this the card cannot
-  // tell fresh data from the previous tab's leftovers.
-  const [targetsForService, setTargetsForService] = useState(null);
+  // Which service the current reports+targets batch was fetched for. Both are
+  // single slots shared across service tabs: while this differs from the
+  // selected tab the table shows a spinner instead of the previous tab's rows
+  // (which otherwise rendered for the whole refetch — seconds on a cold
+  // Vercel function), and TargetsCard refuses to render or save from the
+  // previous tab's leftovers. One tag for both — the same load always sets
+  // them together.
+  const [loadedFor, setLoadedFor] = useState(null);
   const [loading, setLoading] = useState(true);
   const [newOpen, setNewOpen] = useState(false);
   const [confirm, setConfirm] = useState(null);
@@ -36,13 +40,20 @@ export default function ClientDetail() {
   const [savingObjectives, setSavingObjectives] = useState(false);
   const [compareVisible, setCompareVisible] = useState(true);
 
+  // Latest-request-wins guard. Fast tab switches fire overlapping loads and
+  // completion order is NOT guaranteed — a slow earlier load (cold Vercel
+  // function) can resolve after a faster later one and overwrite fresh data
+  // with the previous tab's. Only the newest load may write state.
+  const loadSeq = useRef(0);
   const load = useCallback(async () => {
+    const seq = ++loadSeq.current;
     setLoading(true);
     try {
       // `clientId` is the URL param — the client's slug. The server resolves
       // it and returns the row, whose numeric `id` is what every subsequent
       // API call must use.
       const c = await get(`/api/clients?single=1&id=${encodeURIComponent(clientId)}`);
+      if (loadSeq.current !== seq) return;
       setClient(c);
       setObjectives(Array.isArray(c.objectives) ? c.objectives : []);
       setCompareVisible(c.compare_visible !== false);
@@ -56,20 +67,27 @@ export default function ClientDetail() {
         setLoading(false); return;
       }
       // The two requests are independent — a reports failure must not blank the
-      // targets form, or vice versa. Sequential awaits also mean `finally` below
-      // can always clear the service tag, so a failed fetch can never leave the
-      // TargetsCard stuck on "Loading targets…" with Save disabled and no retry.
-      try { setReports(await get(`/api/reports?clientId=${c.id}&service=${service}`) || []); }
-      catch (e) { setReports([]); push(`Could not load ${SERVICE_META[service]?.label} reports: ${e.message}`, 'error'); }
-      try { setTargets(await get(`/api/targets?clientId=${c.id}&service=${service}`) || []); }
-      catch (e) { setTargets([]); push(`Could not load targets: ${e.message}`, 'error'); }
-      // Tag the batch with the service it was fetched for. A tab switch leaves
-      // the previous service's rows in `targets` until this resolves, and the
-      // TargetsCard must not render or save from them. Set unconditionally so a
-      // failure cannot strand the card.
-      setTargetsForService(service);
-    } catch (e) { push(e.message, 'error'); }
-    setLoading(false);
+      // targets form, or vice versa. allSettled keeps that isolation while
+      // fetching both in ONE round trip (sequential awaits doubled the cost of
+      // every tab switch, cold Vercel function included). Both service tags are
+      // set unconditionally after settling, so a failed fetch can never strand
+      // the TargetsCard on "Loading targets…" with Save disabled and no retry.
+      const [repRes, tgtRes] = await Promise.allSettled([
+        get(`/api/reports?clientId=${c.id}&service=${service}`),
+        get(`/api/targets?clientId=${c.id}&service=${service}`),
+      ]);
+      if (loadSeq.current !== seq) return;
+      if (repRes.status === 'fulfilled') setReports(repRes.value || []);
+      else { setReports([]); push(`Could not load ${SERVICE_META[service]?.label} reports: ${repRes.reason?.message || repRes.reason}`, 'error'); }
+      if (tgtRes.status === 'fulfilled') setTargets(tgtRes.value || []);
+      else { setTargets([]); push(`Could not load targets: ${tgtRes.reason?.message || tgtRes.reason}`, 'error'); }
+      // Tag the batch with its service — the table and TargetsCard gate on
+      // this, so the previous tab's rows never render under a new one.
+      setLoadedFor(service);
+    } catch (e) {
+      if (loadSeq.current === seq) push(e.message, 'error');
+    }
+    if (loadSeq.current === seq) setLoading(false);
   }, [clientId, service, setSearchParams, push]);
 
   useEffect(() => { load(); }, [load]);
@@ -216,11 +234,18 @@ export default function ClientDetail() {
         <div className='lg:col-span-2'>
           <SectionCard title={`${meta.label} reports`} subtitle='Draft → Publish workflow. Clients see published periods only.' icon={serviceIcon(meta.icon)} accent={meta.accent}
             actions={<Button accent={meta.accent} variant='accent' onClick={() => setNewOpen(true)}><Plus className='w-4 h-4' /> New report</Button>}>
-            <DataTable columns={reportCols} rows={[...reports].reverse()} empty='No reports yet. Create the first one to get started.' />
+            {loadedFor !== service ? (
+              <div className='flex items-center justify-center gap-2.5 py-12 text-sm text-slate-400 dark:text-slate-500'>
+                <span className='h-4 w-4 animate-spin rounded-full border-2 border-slate-200 dark:border-slate-600' style={{ borderTopColor: meta.accent }} />
+                Loading {meta.label} reports…
+              </div>
+            ) : (
+              <DataTable columns={reportCols} rows={[...reports].reverse()} empty='No reports yet. Create the first one to get started.' />
+            )}
           </SectionCard>
         </div>
         <div>
-          <TargetsCard clientId={client.id} service={service} targets={targets} targetsBelongToService={targetsForService === service} targetsVisible={client.targets_visible !== false} onChanged={load} />
+          <TargetsCard clientId={client.id} service={service} targets={targets} targetsBelongToService={loadedFor === service} targetsVisible={client.targets_visible !== false} onChanged={load} />
 
           <SectionCard title='Client dashboard' subtitle='What the client sees on their dashboard.' icon={Eye} accent={meta.accent} className='mt-6'
             actions={<SectionToggle visible={compareVisible} onChange={toggleCompare} accent={meta.accent} />}>

@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { Download, TrendingUp, Target, CalendarRange, Activity, Sparkles, ChevronDown, Building2, Crosshair, CheckSquare, MessageSquarePlus, Images } from 'lucide-react';
 import { get } from '../lib/api';
@@ -52,7 +52,12 @@ export default function ClientDashboard() {
   // page can explain why instead of showing a generic failure toast.
   const [archivedBlocked, setArchivedBlocked] = useState(false);
 
+  // Latest-request-wins guard, same rationale as ClientDetail: fast service
+  // switches fire overlapping loads, and a slow earlier one resolving last
+  // would leave the WRONG service's reports on screen until a reload.
+  const loadSeq = useRef(0);
   const load = useCallback(async () => {
+    const seq = ++loadSeq.current;
     if (!clientId) { setLoading(false); return; }
     setLoading(true);
     try {
@@ -61,6 +66,7 @@ export default function ClientDashboard() {
       // returns the row, whose numeric `id` is what every subsequent API
       // call must use.
       const c = await get(`/api/clients?single=1&id=${encodeURIComponent(clientId)}`);
+      if (loadSeq.current !== seq) return;
       setClient(c);
       // An empty array is truthy, so `|| SERVICE_ORDER` did not catch it and
       // svcList[0] was undefined — SERVICE_META['undefined'] is undefined and
@@ -71,28 +77,37 @@ export default function ClientDashboard() {
         setSearchParams(prev => { const n = new URLSearchParams(prev); n.set('service', svcList[0]); return n; }, { replace: true });
         setLoading(false); return;
       }
-      const [r, t, a] = await Promise.all([
+      // allSettled, matching ClientDetail: one failed fetch (targets,
+      // annotations) must not blank the reports that did load.
+      const [repRes, tgtRes, annRes] = await Promise.allSettled([
         get(`/api/reports?clientId=${c.id}&service=${service}`),
         get(`/api/targets?clientId=${c.id}&service=${service}`),
         get(`/api/annotations?clientId=${c.id}&service=${service}`),
       ]);
+      if (loadSeq.current !== seq) return;
       // Clients only see published reports. Admins (super_admin, team_admin) see all reports including drafts.
       const isAdmin = role === 'super_admin' || role === 'team_admin';
-      const pub = (r || []).filter((x) => isAdmin ? true : x.status === 'published');
+      const pub = repRes.status === 'fulfilled'
+        ? (repRes.value || []).filter((x) => isAdmin ? true : x.status === 'published')
+        : [];
       setReports(pub);
-      setTargets(t || []);
-      setAnnotations(a || []);
+      setTargets(tgtRes.status === 'fulfilled' ? (tgtRes.value || []) : []);
+      setAnnotations(annRes.status === 'fulfilled' ? (annRes.value || []) : []);
+      if (repRes.status !== 'fulfilled') push(`Could not load reports: ${repRes.reason?.message || repRes.reason}`, 'error');
+      if (tgtRes.status !== 'fulfilled') push(`Could not load targets: ${tgtRes.reason?.message || tgtRes.reason}`, 'error');
+      if (annRes.status !== 'fulfilled') push(`Could not load annotations: ${annRes.reason?.message || annRes.reason}`, 'error');
       // Use the report ID from the URL if present and valid, otherwise default to latest
       const urlReportId = reportIdFromUrl ? Number(reportIdFromUrl) : null;
       const isValidReport = urlReportId && pub.some(r => r.id === urlReportId);
       setSelectedReportId(isValidReport ? urlReportId : (pub.length ? pub[pub.length - 1].id : null));
     } catch (e) {
+      if (loadSeq.current !== seq) return;
       // The server answers an archived client account with a specific code
       // (clients.js single path); anything else is a genuine failure.
       if (e.body?.code === 'client_archived') setArchivedBlocked(true);
       else push(e.message, 'error');
     }
-    setLoading(false);
+    if (loadSeq.current === seq) setLoading(false);
   }, [clientId, service, setSearchParams, reportIdFromUrl, role, push]);
 
   useEffect(() => { load(); }, [load]);
@@ -424,12 +439,16 @@ export default function ClientDashboard() {
               <div style={{ order: getOrder('breakdown') }} className='mb-6'>
                 {meta.breakdown2 ? (
                   <>
-                    <BreakdownTable meta={meta} series={series} categoryFilter={meta.breakdown.defaults} otherDefaults={meta.breakdown2.defaults}
-                      sections={selectedReport?.lists?._breakdown_sections} section='primary'
-                      title={meta.breakdown.label} subtitle={`Month-by-month counts by ${meta.breakdown.itemNoun}.`} />
-                    {show('backlinkActivity') && <BreakdownTable meta={meta} series={series} categoryFilter={meta.breakdown2.defaults} otherDefaults={meta.breakdown.defaults}
-                      sections={selectedReport?.lists?._breakdown_sections} section='backlink' customsFallback={false}
-                      title={meta.breakdown2.label} subtitle={`Month-by-month counts by ${meta.breakdown2.itemNoun}.`} />}
+                    <BreakdownTable meta={meta} series={series} config={{
+                      categoryFilter: meta.breakdown.defaults, otherDefaults: meta.breakdown2.defaults,
+                      sections: selectedReport?.lists?._breakdown_sections, section: 'primary',
+                      title: meta.breakdown.label, subtitle: `Month-by-month counts by ${meta.breakdown.itemNoun}.`,
+                    }} />
+                    {show('backlinkActivity') && <BreakdownTable meta={meta} series={series} config={{
+                      categoryFilter: meta.breakdown2.defaults, otherDefaults: meta.breakdown.defaults,
+                      sections: selectedReport?.lists?._breakdown_sections, section: 'backlink', customsFallback: false,
+                      title: meta.breakdown2.label, subtitle: `Month-by-month counts by ${meta.breakdown2.itemNoun}.`,
+                    }} />}
                   </>
                 ) : (
                   <BreakdownTable meta={meta} series={series} />
@@ -608,7 +627,11 @@ function DeltaPill({ delta }) {
   return <Badge color={color}>{sign}{Math.abs(delta.abs) >= 1000 ? Math.round(delta.abs).toLocaleString() : fmtRaw(delta.abs)}{delta.pct !== null ? ` · ${sign}${delta.pct.toFixed(1)}%` : ''}</Badge>;
 }
 
-function BreakdownTable({ meta, series, categoryFilter, otherDefaults, sections, section, customsFallback = true, title, subtitle }) {
+function BreakdownTable({ meta, series, config = {} }) {
+  // Options object: nine individual props had grown past the point where the
+  // call sites read cleanly. Destructured here so the memo dependency array
+  // below still lists the exact values it consumes.
+  const { categoryFilter, otherDefaults, sections, section, customsFallback = true, title, subtitle } = config;
   const firstPlatform = meta.platforms?.[0]?.key || null;
   const [platform, setPlatform] = useState(firstPlatform);
   // Switching SEO -> Social reuses this instance, so `platform` stayed null from

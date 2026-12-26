@@ -1,5 +1,6 @@
 import supabase from './db-client.js';
 import { withHandler, getProfile, canAccessClient, audit } from './helpers.js';
+import { slugify } from './slugify.js';
 
 // Mirrors the services CHECK constraint in supabase/migrations/0001_init.sql.
 const SERVICE_KEYS = ['seo', 'orm', 'social'];
@@ -30,21 +31,6 @@ function normaliseServices(value) {
 function sanitiseClient(row) {
   if (!row) return row;
   return { ...row, services: normaliseServices(row.services) || [] };
-}
-
-// company_name -> URL slug: lowercase, accent-folded, runs of non-alphanumeric
-// characters collapsed to single dashes. Mirrors the backfill in migration
-// 0008 (which dashes accents instead of folding them — both yield valid,
-// unique, immutable slugs).
-function slugify(name) {
-  return String(name || '')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 60)
-    .replace(/-+$/g, '');
 }
 
 export default withHandler('clients', async (req, res) => {
@@ -149,19 +135,38 @@ export default withHandler('clients', async (req, res) => {
     // Slug: the readable URL segment (/app/clients/<slug>). Immutable once
     // created — renaming a company later must not orphan every bookmarked or
     // shared dashboard link, and the PUT field allowlist excludes it.
-    let slug = slugify(company_name) || 'client';
-    const { data: slugRows } = await supabase.from('clients').select('slug').like('slug', `${slug}%`);
+    // Check-then-insert alone is a TOCTOU race (two simultaneous same-name
+    // creates pick the same slug), so the insert retries on a unique-index
+    // violation with the next -N suffix instead of surfacing a generic 500.
+    const stem = slugify(company_name) || 'client';
+    const { data: slugRows } = await supabase.from('clients').select('slug').like('slug', `${stem}%`);
     const taken = new Set((slugRows || []).map((r) => r.slug));
+    let slug = stem;
     if (taken.has(slug)) {
       let n = 2;
       while (taken.has(`${slug}-${n}`)) n++;
       slug = `${slug}-${n}`;
     }
-    const { data, error } = await supabase.from('clients').insert({
-      company_name, contact_name, email, phone,
-      services: normalised,
-      logo_url: logo_url || null, status: 'active', slug,
-    }).select().single();
+    let data = null;
+    let error = null;
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const res = await supabase.from('clients').insert({
+        company_name, contact_name, email, phone,
+        services: normalised,
+        logo_url: logo_url || null, status: 'active', slug,
+      }).select().single();
+      error = res.error;
+      if (!error) { data = res.data; break; }
+      if (error.code !== '23505') break;
+      // 23505 = unique_violation on clients_slug_key: the slug was taken
+      // between the check above and this insert. Mark it and take the next.
+      taken.add(slug);
+      const base = slug.replace(/-\d+$/, '');
+      const prevN = slug === base ? 1 : Number(slug.slice(base.length + 1));
+      let n = prevN + 1;
+      while (taken.has(`${base}-${n}`)) n++;
+      slug = `${base}-${n}`;
+    }
     if (error) throw error;
     await audit(profile, 'client.create', 'client', data.id, { company_name });
     return res.status(201).json(data);

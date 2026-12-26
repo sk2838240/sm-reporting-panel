@@ -200,6 +200,12 @@ export default withHandler('reports', async (req, res) => {
   if (req.method === 'PUT') {
     const { id, action, note, notify, ...fields } = req.body || {};
     if (!id || !action) return res.status(400).json({ error: 'id and action required' });
+    // Strict boolean: `notify !== false` would treat the STRING 'false' as
+    // notify-true, and a silent coercion surprise on a client-visible action
+    // is worse than a 400.
+    if (notify !== undefined && typeof notify !== 'boolean') {
+      return res.status(400).json({ error: 'notify must be a boolean' });
+    }
     const report = await loadReport(id);
     if (!report) return res.status(404).json({ error: 'Not found' });
     if (!(await canAccessClient(profile, report.client_id))) return res.status(403).json({ error: 'Forbidden' });
